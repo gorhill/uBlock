@@ -25,10 +25,12 @@ import {
     CompiledListReader,
     CompiledListWriter,
 } from './static-filtering-io.js';
-
+import {
+    FilterCompiler,
+    dnrFromCompiled,
+} from './static-net-filtering.js';
 import { LineIterator } from './text-utils.js';
 import { getTrustedTokens } from './trusted-tokens.js';
-import staticNetFilteringEngine from './static-net-filtering.js';
 
 /******************************************************************************/
 
@@ -278,7 +280,7 @@ function addToDNR(context, list) {
         trustedSource: list.trustedSource || undefined,
         trustedTokens: getTrustedTokens(),
     });
-    const compiler = staticNetFilteringEngine.createCompiler();
+    const compiler = new FilterCompiler();
 
     writer.properties.set('name', list.name);
     compiler.start(writer);
@@ -328,8 +330,7 @@ function addToDNR(context, list) {
 
     compiler.finish(writer);
 
-    staticNetFilteringEngine.dnrFromCompiled(
-        'add',
+    dnrFromCompiled('add',
         context,
         new CompiledListReader(writer.toString())
     );
@@ -462,7 +463,7 @@ function finalizeRuleset(context, network) {
 async function dnrRulesetFromRawLists(lists, options = {}) {
     const context = Object.assign({}, options);
     context.bad = options.networkBad;
-    staticNetFilteringEngine.dnrFromCompiled('begin', context);
+    dnrFromCompiled('begin', context);
     context.extensionPaths = new Map(context.extensionPaths || []);
     const toLoad = [];
     const toDNR = (context, list) => addToDNR(context, list);
@@ -475,7 +476,7 @@ async function dnrRulesetFromRawLists(lists, options = {}) {
     }
     await Promise.all(toLoad);
     const result = {
-        network: staticNetFilteringEngine.dnrFromCompiled('end', context),
+        network: dnrFromCompiled('end', context),
         networkBad: context.bad,
         genericCosmeticFilters: context.genericCosmeticFilters,
         genericCosmeticExceptions: context.genericCosmeticExceptions,

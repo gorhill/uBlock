@@ -21,12 +21,15 @@
 
 import * as sfp from './static-filtering-parser.js';
 import {
+    FilterCompiler,
+    MAX_TOKEN_LENGTH,
+} from './static-net-filtering.js';
+import {
     domainFromHostname,
     hostnameFromURI,
 } from './uri-utils.js';
 import { CompiledListWriter } from './static-filtering-io.js';
 import { i18n$ } from './i18n.js';
-import staticNetFilteringEngine from './static-net-filtering.js';
 import µb from './background.js';
 
 /******************************************************************************/
@@ -126,13 +129,13 @@ const fromNetFilter = async function(rawFilter) {
     const writer = new CompiledListWriter();
     const parser = new sfp.AstFilterParser({
         trustedSource: true,
-        maxTokenLength: staticNetFilteringEngine.MAX_TOKEN_LENGTH,
+        maxTokenLength: MAX_TOKEN_LENGTH,
         nativeCssHas: vAPI.webextFlavor.env.includes('native_css_has'),
         canFilterResponseBody: µb.canFilterResponseData,
     });
     parser.parse(rawFilter);
 
-    const compiler = staticNetFilteringEngine.createCompiler();
+    const compiler = new FilterCompiler();
     if ( compiler.compile(parser, writer) === false ) { return; }
 
     await initWorker();
@@ -176,15 +179,16 @@ const fromExtendedFilter = async function(details) {
         needle = parser.getResponseheaderName();
     }
 
+    const { staticNetFilteringEngine: snfe } = µb;
     const fctxt = µb.filteringContext
         .duplicate()
         .setURL(details.url)
         .setDocHostname(details.dochn)
         .setTabHostname(details.tabhn);
     fctxt.setType('generichide');
-    const ignoreGeneric = staticNetFilteringEngine.matchRequest(fctxt, 0b11) === 2;
+    const ignoreGeneric = snfe.matchRequest(fctxt, 0b11) === 2;
     fctxt.setType('specifichide');
-    const ignoreSpecific = staticNetFilteringEngine.matchRequest(fctxt, 0b11) === 2;
+    const ignoreSpecific = snfe.matchRequest(fctxt, 0b11) === 2;
 
     worker.postMessage({
         what: 'fromExtendedFilter',

@@ -31,7 +31,6 @@ import cosmeticFilteringEngine from './cosmetic-filtering.js';
 import io from './assets.js';
 import scriptletFilteringEngine from './scriptlet-filtering.js';
 import { sessionFirewall } from './filtering-engines.js';
-import { default as sfne } from './static-net-filtering.js';
 import webRequest from './traffic.js';
 import µb from './background.js';
 
@@ -142,6 +141,7 @@ export async function benchmarkStaticNetFiltering(options = {}) {
 
     console.info(`Benchmarking staticNetFilteringEngine.matchRequest()...`);
 
+    const snfe = µb.staticNetFilteringEngine;
     const fctxt = new FilteringContext();
 
     if ( typeof target === 'number' ) {
@@ -149,13 +149,13 @@ export async function benchmarkStaticNetFiltering(options = {}) {
         fctxt.setURL(request.url);
         fctxt.setDocOriginFromURL(request.frameUrl);
         fctxt.setType(request.cpt);
-        const r = sfne.matchRequest(fctxt);
+        const r = snfe.matchRequest(fctxt);
         console.info(`Result=${r}:`);
         console.info(`\ttype=${fctxt.type}`);
         console.info(`\turl=${fctxt.url}`);
         console.info(`\tdocOrigin=${fctxt.getDocOrigin()}`);
         if ( r !== 0 ) {
-            console.info(sfne.toLogData());
+            console.info(snfe.toLogData());
         }
         return;
     }
@@ -177,40 +177,40 @@ export async function benchmarkStaticNetFiltering(options = {}) {
         }
         fctxt.setDocOriginFromURL(request.frameUrl);
         fctxt.setType(request.cpt);
-        sfne.redirectURL = undefined;
-        const r = sfne.matchRequest(fctxt);
+        snfe.redirectURL = undefined;
+        const r = snfe.matchRequest(fctxt);
         matchCount += 1;
         if ( r === 1 ) { blockCount += 1; }
         else if ( r === 2 ) { allowCount += 1; }
         if ( r !== 1 ) {
-            if ( sfne.transformURL(fctxt) ) {
+            if ( snfe.transformURL(fctxt) ) {
                 redirectCount += 1;
             }
-            if ( sfne.hasQuery(fctxt) ) {
-                if ( sfne.filterQuery(fctxt) ) {
+            if ( snfe.hasQuery(fctxt) ) {
+                if ( snfe.filterQuery(fctxt) ) {
                     removeparamCount += 1;
                 }
             }
-            if ( sfne.urlSkip(fctxt, false) ) {
+            if ( snfe.urlSkip(fctxt, false) ) {
                 urlskipCount += 1;
             }
             if ( fctxt.isDocument() ) {
-                if ( sfne.matchAndFetchModifiers(fctxt, 'csp') ) {
+                if ( snfe.matchAndFetchModifiers(fctxt, 'csp') ) {
                     cspCount += 1;
                 }
-                if ( sfne.matchAndFetchModifiers(fctxt, 'permissions') ) {
+                if ( snfe.matchAndFetchModifiers(fctxt, 'permissions') ) {
                     permissionsCount += 1;
                 }
             }
-            sfne.matchHeaders(fctxt, [], []);
-            if ( sfne.matchAndFetchModifiers(fctxt, 'replace') ) {
+            snfe.matchHeaders(fctxt, [], []);
+            if ( snfe.matchAndFetchModifiers(fctxt, 'replace') ) {
                 replaceCount += 1;
             }
         } else if ( redirectEngine !== undefined ) {
-            if ( sfne.redirectRequest(redirectEngine, fctxt) ) {
+            if ( snfe.redirectRequest(redirectEngine, fctxt) ) {
                 redirectCount += 1;
             }
-            if ( fctxt.isRootDocument() && sfne.urlSkip(fctxt, true) ) {
+            if ( fctxt.isRootDocument() && snfe.urlSkip(fctxt, true) ) {
                 urlskipCount += 1;
             }
         }
@@ -239,6 +239,59 @@ export async function benchmarkStaticNetFiltering(options = {}) {
 
 /******************************************************************************/
 
+export async function benchmarkStaticNetFilteringOutcome() {
+    const requests = await loadBenchmarkDataset();
+    if ( Array.isArray(requests) === false || requests.length === 0 ) {
+        const text = 'No dataset found to benchmark';
+        console.info(text);
+        return text;
+    }
+
+    console.info(`Benchmarking staticNetFilteringEngine.matchRequest()...`);
+
+    const snfe = µb.staticNetFilteringEngine;
+    const fctxt = new FilteringContext();
+
+    const output = [];
+    const line = [];
+    const perline = 0b11111;
+    const t0 = performance.now();
+    let reqCount = 0;
+    for ( const request of requests ) {
+        fctxt.setURL(request.url);
+        if ( fctxt.getIPAddress() === '' ) {
+            fctxt.setIPAddress('93.184.215.14\n2606:2800:21f:cb07:6820:80da:af6b:8b2c');
+        }
+        fctxt.setDocOriginFromURL(request.frameUrl);
+        fctxt.setType(request.cpt);
+        snfe.redirectURL = undefined;
+        const r = snfe.matchRequest(fctxt);
+        const i = reqCount & perline;
+        line.push(r);
+        if ( i === perline ) {
+            const prefix = `${reqCount & ~perline}`.padStart(6);
+            output.push(`${prefix}: ${line.join(', ')}`);
+            line.length = 0;
+        }
+        reqCount += 1;
+    }
+    if ( line.length ) {
+        const prefix = `${reqCount & ~perline}`.padStart(6);
+        output.push(`${prefix}: ${line.join(', ')}`);
+    }
+    const t1 = performance.now();
+    const dur = t1 - t0;
+
+    output.unshift(
+        'Evaluated static network filtering engine:',
+        `  Evaluated ${reqCount} requests in ${dur.toFixed(0)} ms | ${(dur / reqCount * 1000).toFixed(0)} µs per request`
+    );
+
+    return output.join('\n');
+}
+
+/******************************************************************************/
+
 export async function tokenHistogramsfunction() {
     const requests = await loadBenchmarkDataset();
     if ( Array.isArray(requests) === false || requests.length === 0 ) {
@@ -258,7 +311,7 @@ export async function tokenHistogramsfunction() {
         fctxt.setURL(request.url);
         fctxt.setDocOriginFromURL(request.frameUrl);
         fctxt.setType(request.cpt);
-        const r = sfne.matchRequest(fctxt);
+        const r = µb.staticNetFilteringEngine.matchRequest(fctxt);
         for ( let [ keyword ] of request.url.toLowerCase().matchAll(reTokens) ) {
             const token = keyword.slice(0, 7);
             if ( r === 0 ) {

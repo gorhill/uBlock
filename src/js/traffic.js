@@ -35,7 +35,6 @@ import htmlFilteringEngine from './html-filtering.js';
 import httpheaderFilteringEngine from './httpheader-filtering.js';
 import { isNetworkURI } from './uri-utils.js';
 import logger from './logger.js';
-import staticNetFilteringEngine from './static-net-filtering.js';
 import textEncode from './text-encode.js';
 import µb from './background.js';
 
@@ -272,7 +271,7 @@ function onBeforeRootFrameRequest(fctxt) {
 // --------+--------+--------+--------+--------+--------+
 
 function shouldStrictBlock(fctxt, loggerEnabled) {
-    const snfe = staticNetFilteringEngine;
+    const snfe = µb.staticNetFilteringEngine;
 
     // Explicit filtering: `document` option
     const rs = snfe.matchRequest(fctxt, 0b0011);
@@ -544,7 +543,7 @@ function onHeadersReceived(details) {
         const jobs = [];
         // `replace=` filter option
         const replaceDirectives =
-            staticNetFilteringEngine.matchAndFetchModifiers(fctxt, 'replace');
+            µb.staticNetFilteringEngine.matchAndFetchModifiers(fctxt, 'replace');
         if ( replaceDirectives ) {
             jobs.push({
                 fn: textResponseFilterer,
@@ -1063,7 +1062,7 @@ function injectCSP(fctxt, pageStore, responseHeaders) {
 
     fctxt.type = requestType;
     const staticDirectives =
-        staticNetFilteringEngine.matchAndFetchModifiers(fctxt, 'csp');
+        µb.staticNetFilteringEngine.matchAndFetchModifiers(fctxt, 'csp');
     if ( staticDirectives !== undefined ) {
         for ( const directive of staticDirectives ) {
             if ( directive.result !== 1 ) { continue; }
@@ -1143,7 +1142,7 @@ function injectCSP(fctxt, pageStore, responseHeaders) {
 
 function injectPP(fctxt, pageStore, responseHeaders) {
     const permissions = [];
-    const directives = staticNetFilteringEngine.matchAndFetchModifiers(fctxt, 'permissions');
+    const directives = µb.staticNetFilteringEngine.matchAndFetchModifiers(fctxt, 'permissions');
     if ( directives !== undefined ) {
         for ( const directive of directives ) {
             if ( directive.result !== 1 ) { continue; }

@@ -36,7 +36,6 @@ import { PageStore } from './pagestore.js';
 import contextMenu from './contextmenu.js';
 import { i18n$ } from './i18n.js';
 import logger from './logger.js';
-import staticNetFilteringEngine from './static-net-filtering.js';
 import webext from './webext.js';
 import µb from './background.js';
 
@@ -235,9 +234,9 @@ const tabURLNormalizer = new URL('about:blank');
         }
 
         fctxt.type = popupType;
-        const result = staticNetFilteringEngine.matchRequest(fctxt, 0b0001);
+        const result = µb.staticNetFilteringEngine.matchRequest(fctxt, 0b0001);
         if ( result !== 0 ) {
-            fctxt.filter = staticNetFilteringEngine.toLogData();
+            fctxt.filter = µb.staticNetFilteringEngine.toLogData();
             return result;
         }
 

@@ -130,7 +130,7 @@ const i32Checksum = (buf32) => {
     return hash;
 };
 
-class HNTrieContainer {
+export class HNTrieContainer {
 
     constructor() {
         const len = PAGE_SIZE * 2;
@@ -141,15 +141,22 @@ class HNTrieContainer {
         this.buf32[TRIE1_SLOT] = this.buf32[TRIE0_SLOT];
         this.buf32[CHAR0_SLOT] = len >>> 1;
         this.buf32[CHAR1_SLOT] = this.buf32[CHAR0_SLOT];
-        this.wasmMemory = null;
-
         this.lastStored = '';
         this.lastStoredLen = this.lastStoredIndex = 0;
+        this.matches = this.matchesJS;
+        this.add = this.addJS;
+        this.matchesWASM = null;
+        this.addWASM = null;
+        this.wasmMemory = null;
     }
 
     //--------------------------------------------------------------------------
     // Public methods
     //--------------------------------------------------------------------------
+
+    async init() {
+        await this.#instantiateWASM();
+    }
 
     reset(details) {
         if (
@@ -158,7 +165,7 @@ class HNTrieContainer {
             typeof details.char0 === 'number'
         ) {
             if ( details.byteLength > this.buf.byteLength ) {
-                this.reallocateBuf(details.byteLength);
+                this.#reallocateBuf(details.byteLength);
             }
             this.buf32[CHAR0_SLOT] = details.char0;
         }
@@ -232,7 +239,7 @@ class HNTrieContainer {
     createTrie() {
         // grow buffer if needed
         if ( (this.buf32[CHAR0_SLOT] - this.buf32[TRIE1_SLOT]) < 12 ) {
-            this.growBuf(12, 0);
+            this.#growBuf(12, 0);
         }
         const iroot = this.buf32[TRIE1_SLOT] >>> 2;
         this.buf32[TRIE1_SLOT] += 12;
@@ -354,12 +361,12 @@ class HNTrieContainer {
             (this.buf32[CHAR0_SLOT] - this.buf32[TRIE1_SLOT]) < 24 ||
             (this.buf.length - this.buf32[CHAR1_SLOT]) < 256
         ) {
-            this.growBuf(24, 256);
+            this.#growBuf(24, 256);
         }
         let icell = this.buf32[iroot+0];
         // special case: first node in trie
         if ( icell === 0 ) {
-            this.buf32[iroot+0] = this.addLeafCell(lhnchar);
+            this.buf32[iroot+0] = this.#addLeafCell(lhnchar);
             return 1;
         }
         //
@@ -373,7 +380,7 @@ class HNTrieContainer {
             if ( this.buf[isegchar0] !== this.buf[lhnchar-1] ) {
                 inext = this.buf32[icell+0];
                 if ( inext === 0 ) {
-                    this.buf32[icell+0] = this.addLeafCell(lhnchar);
+                    this.buf32[icell+0] = this.#addLeafCell(lhnchar);
                     return 1;
                 }
                 icell = inext;
@@ -416,7 +423,7 @@ class HNTrieContainer {
                         continue;
                     }
                     // add needle remainder
-                    this.buf32[icell+1] = this.addLeafCell(lhnchar);
+                    this.buf32[icell+1] = this.#addLeafCell(lhnchar);
                 }
             }
             // some segment characters matched
@@ -424,7 +431,7 @@ class HNTrieContainer {
                 // split current cell
                 isegchar0 -= char0;
                 this.buf32[icell+2] = isegchar0 << 8 | isegchar;
-                inext = this.addCell(
+                inext = this.#addCell(
                     0,
                     this.buf32[icell+1],
                     isegchar0 + isegchar << 8 | boundaryBit | lsegchar - isegchar
@@ -432,7 +439,7 @@ class HNTrieContainer {
                 this.buf32[icell+1] = inext;
                 // needle remainder: yes, need new cell for remaining characters
                 if ( lhnchar !== 0 ) {
-                    this.buf32[inext+0] = this.addLeafCell(lhnchar);
+                    this.buf32[inext+0] = this.#addLeafCell(lhnchar);
                 }
                 // needle remainder: no, need boundary cell
                 else {
@@ -444,7 +451,7 @@ class HNTrieContainer {
     }
 
     optimize() {
-        this.shrinkBuf();
+        this.#shrinkBuf();
         return {
             byteLength: this.buf.byteLength,
             char0: this.buf32[CHAR0_SLOT],
@@ -500,7 +507,7 @@ class HNTrieContainer {
         this.lastStored = hn;
         this.lastStoredLen = n;
         if ( (this.buf.length - this.buf32[CHAR1_SLOT]) < n ) {
-            this.growBuf(0, n);
+            this.#growBuf(0, n);
         }
         const offset = this.buf32[CHAR1_SLOT];
         this.buf32[CHAR1_SLOT] = offset + n;
@@ -525,7 +532,7 @@ class HNTrieContainer {
         this.lastStored = s;
         this.lastStoredLen = n;
         if ( (this.buf.length - this.buf32[CHAR1_SLOT]) < n ) {
-            this.growBuf(0, n);
+            this.#growBuf(0, n);
         }
         const offset = this.buf32[CHAR1_SLOT];
         this.buf32[CHAR1_SLOT] = offset + n;
@@ -555,34 +562,6 @@ class HNTrieContainer {
         return n === hr || hn.charCodeAt(hl-1) === 0x2E /* '.' */;
     }
 
-    async enableWASM(wasmModuleFetcher, path) {
-        if ( typeof WebAssembly === 'undefined' ) { return false; }
-        if ( this.wasmMemory instanceof WebAssembly.Memory ) { return true; }
-        const module = await getWasmModule(wasmModuleFetcher, path);
-        if ( module instanceof WebAssembly.Module === false ) { return false; }
-        const memory = new WebAssembly.Memory({ initial: 2 });
-        const instance = await WebAssembly.instantiate(module, {
-            imports: {
-                memory,
-                growBuf: this.growBuf.bind(this, 24, 256)
-            }
-        });
-        if ( instance instanceof WebAssembly.Instance === false ) { return false; }
-        this.wasmMemory = memory;
-        const curPageCount = memory.buffer.byteLength >>> 16;
-        const newPageCount = roundToPageSize(this.buf.byteLength) >>> 16;
-        if ( newPageCount > curPageCount ) {
-            memory.grow(newPageCount - curPageCount);
-        }
-        const buf = new Uint8Array(memory.buffer);
-        buf.set(this.buf);
-        this.buf = buf;
-        this.buf32 = new Uint32Array(this.buf.buffer);
-        this.matches = this.matchesWASM = instance.exports.matches;
-        this.add = this.addWASM = instance.exports.add;
-        return true;
-    }
-
     dumpInfo() {
         return [
             `Buffer size (Uint8Array): ${this.buf32[CHAR1_SLOT].toLocaleString('en')}`,
@@ -595,7 +574,7 @@ class HNTrieContainer {
     // Private methods
     //--------------------------------------------------------------------------
 
-    addCell(idown, iright, v) {
+    #addCell(idown, iright, v) {
         let icell = this.buf32[TRIE1_SLOT];
         this.buf32[TRIE1_SLOT] = icell + 12;
         icell >>>= 2;
@@ -605,24 +584,24 @@ class HNTrieContainer {
         return icell;
     }
 
-    addLeafCell(lsegchar) {
+    #addLeafCell(lsegchar) {
         const r = this.buf32[TRIE1_SLOT] >>> 2;
         let i = r;
         while ( lsegchar > 127 ) {
             this.buf32[i+0] = 0;
             this.buf32[i+1] = i + 3;
-            this.buf32[i+2] = this.addSegment(lsegchar, lsegchar - 127);
+            this.buf32[i+2] = this.#addSegment(lsegchar, lsegchar - 127);
             lsegchar -= 127;
             i += 3;
         }
         this.buf32[i+0] = 0;
         this.buf32[i+1] = 0;
-        this.buf32[i+2] = this.addSegment(lsegchar, 0) | 0x80;
+        this.buf32[i+2] = this.#addSegment(lsegchar, 0) | 0x80;
         this.buf32[TRIE1_SLOT] = i + 3 << 2;
         return r;
     }
 
-    addSegment(lsegchar, lsegend) {
+    #addSegment(lsegchar, lsegend) {
         if ( lsegchar === 0 ) { return 0; }
         let char1 = this.buf32[CHAR1_SLOT];
         const isegchar = char1 - this.buf32[CHAR0_SLOT];
@@ -634,7 +613,7 @@ class HNTrieContainer {
         return isegchar << 8 | lsegchar - lsegend;
     }
 
-    growBuf(trieGrow, charGrow) {
+    #growBuf(trieGrow, charGrow) {
         const char0 = Math.max(
             roundToPageSize(this.buf32[TRIE1_SLOT] + trieGrow),
             this.buf32[CHAR0_SLOT]
@@ -644,19 +623,19 @@ class HNTrieContainer {
             roundToPageSize(char1 + charGrow),
             this.buf.length
         );
-        this.resizeBuf(bufLen, char0);
+        this.#resizeBuf(bufLen, char0);
     }
 
-    shrinkBuf() {
+    #shrinkBuf() {
         // Can't shrink WebAssembly.Memory
         if ( this.wasmMemory !== null ) { return; }
         const char0 = this.buf32[TRIE1_SLOT] + 24;
         const char1 = char0 + this.buf32[CHAR1_SLOT] - this.buf32[CHAR0_SLOT];
         const bufLen = char1 + 256;
-        this.resizeBuf(bufLen, char0);
+        this.#resizeBuf(bufLen, char0);
     }
 
-    resizeBuf(bufLen, char0) {
+    #resizeBuf(bufLen, char0) {
         bufLen = roundToPageSize(bufLen);
         if ( bufLen === this.buf.length && char0 === this.buf32[CHAR0_SLOT] ) {
             return;
@@ -706,7 +685,7 @@ class HNTrieContainer {
         }
     }
 
-    reallocateBuf(newSize) {
+    #reallocateBuf(newSize) {
         newSize = roundToPageSize(newSize);
         if ( newSize === this.buf.length ) { return; }
         if ( this.wasmMemory === null ) {
@@ -726,47 +705,66 @@ class HNTrieContainer {
         }
         this.buf32 = new Uint32Array(this.buf.buffer);
     }
-}
 
-HNTrieContainer.prototype.matches = HNTrieContainer.prototype.matchesJS;
-HNTrieContainer.prototype.matchesWASM = null;
+    //--------------------------------------------------------------------------
+    // Code below is to attempt to load a WASM module which implements:
+    //
+    // - HNTrieContainer.add()
+    // - HNTrieContainer.matches()
+    //
+    // The WASM module is entirely optional, the JS implementations will be
+    // used should the WASM module be unavailable for whatever reason.
+    //--------------------------------------------------------------------------
 
-HNTrieContainer.prototype.add = HNTrieContainer.prototype.addJS;
-HNTrieContainer.prototype.addWASM = null;
+    async enableWASM(wasmModuleFetcher) {
+        if ( typeof WebAssembly === 'undefined' ) { return false; }
+        const module = await HNTrieContainer.#getWasmModule(wasmModuleFetcher);
+        if ( module instanceof WebAssembly.Module === false ) { return false; }
+        await this.#instantiateWASM();
+        return true;
+    }
 
-/******************************************************************************/
-
-// Code below is to attempt to load a WASM module which implements:
-//
-// - HNTrieContainer.add()
-// - HNTrieContainer.matches()
-//
-// The WASM module is entirely optional, the JS implementations will be
-// used should the WASM module be unavailable for whatever reason.
-
-const getWasmModule = (( ) => {
-    let wasmModulePromise;
-
-    return async function(wasmModuleFetcher, path) {
-        if ( wasmModulePromise instanceof Promise ) {
-            return wasmModulePromise;
+    async #instantiateWASM() {
+        if ( Boolean(HNTrieContainer.#wasmPromise) === false ) { return; }
+        if ( this.wasmMemory instanceof WebAssembly.Memory ) { return; }
+        const module = await HNTrieContainer.#wasmPromise;
+        if ( module instanceof WebAssembly.Module === false ) { return; }
+        const memory = new WebAssembly.Memory({ initial: 2 });
+        const instance = await WebAssembly.instantiate(module, {
+            imports: { memory,
+                growBuf: this.#growBuf.bind(this, 24, 256)
+            }
+        });
+        if ( instance instanceof WebAssembly.Instance === false ) { return; }
+        this.wasmMemory = memory;
+        const curPageCount = memory.buffer.byteLength >>> 16;
+        const newPageCount = roundToPageSize(this.buf.byteLength) >>> 16;
+        if ( newPageCount > curPageCount ) {
+            memory.grow(newPageCount - curPageCount);
         }
+        const buf = new Uint8Array(memory.buffer);
+        buf.set(this.buf);
+        this.buf = buf;
+        this.buf32 = new Uint32Array(this.buf.buffer);
+        this.matches = this.matchesWASM = instance.exports.matches;
+        this.add = this.addWASM = instance.exports.add;
+    }
 
+    static async #getWasmModule(wasmModuleFetcher) {
+        if ( this.#wasmPromise instanceof Promise ) {
+            return this.#wasmPromise;
+        }
         // The wasm module will work only if CPU is natively little-endian,
         // as we use native uint32 array in our js code.
         const uint32s = new Uint32Array(1);
         const uint8s = new Uint8Array(uint32s.buffer);
         uint32s[0] = 1;
         if ( uint8s[0] !== 1 ) { return; }
-
-        wasmModulePromise = wasmModuleFetcher(`${path}hntrie`).catch(reason => {
+        this.#wasmPromise = wasmModuleFetcher('hntrie').catch(reason => {
             console.info(reason);
         });
+        return this.#wasmPromise;
+    }
 
-        return wasmModulePromise;
-    };
-})();
-
-/******************************************************************************/
-
-export default HNTrieContainer;
+    static #wasmPromise = null;
+}

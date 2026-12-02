@@ -235,6 +235,17 @@ dom.on('#snfe-dump', 'click', ev => {
     });
 });
 
+dom.on('#snfe-outcome', 'click', ev => {
+    const button = ev.target;
+    dom.attr(button, 'disabled', '');
+    vAPI.messaging.send('devTools', {
+        what: 'snfeOutcome',
+    }).then(result => {
+        log(result);
+        dom.attr(button, 'disabled', null);
+    });
+});
+
 dom.on('#snfe-todnr', 'click', ev => {
     const button = ev.target;
     dom.attr(button, 'disabled', '');
@@ -308,7 +319,7 @@ vAPI.messaging.send('dashboard', {
 
 async function snfeQuery(lineNo, query) {
     const doc = cmEditor.getDoc();
-    const lineHandle = doc.getLineHandle(lineNo)
+    const lineHandle = doc.getLineHandle(lineNo);
     const result = await vAPI.messaging.send('devTools', {
         what: 'snfeQuery',
         query

@@ -26,24 +26,12 @@ import * as sfp from './static-filtering-parser.js';
 import { dropTask, queueTask } from './tasks.js';
 import { isRE2, toHeaderPattern, tokenizableStrFromRegex } from './regex-analyzer.js';
 
-import BidiTrieContainer from './biditrie.js';
+import { BidiTrieContainer } from './biditrie.js';
 import { CompiledListReader } from './static-filtering-io.js';
 import { FilteringContext } from './filtering-context.js';
-import HNTrieContainer from './hntrie.js';
+import { HNTrieContainer } from './hntrie.js';
 import { domainFromHostname } from './uri-utils.js';
 import { urlSkip } from './urlskip.js';
-
-/******************************************************************************/
-
-// Access to a key-val store is optional and useful only for optimal
-// initialization at module load time. Probably could re-arrange code
-// to export an init() function with optimization parameters which would
-// need to be called by module clients. For now, I want modularizing with
-// minimal amount of changes.
-
-const keyvalStore = typeof vAPI !== 'undefined'
-    ? vAPI.localStorage
-    : { getItem() { return null; }, setItem() {}, removeItem() {} };
 
 /******************************************************************************/
 
@@ -218,7 +206,7 @@ const modifierNameFromType = new Map([
 
 //const typeValueFromCatBits = catBits => (catBits >>> TYPE_REALM_OFFSET) & 0b11111;
 
-const MAX_TOKEN_LENGTH = 7;
+export const MAX_TOKEN_LENGTH = 7;
 
 // Four upper bits of token hash are reserved for built-in predefined
 // token hashes, which should never end up being used when tokenizing
@@ -232,22 +220,6 @@ const     EMPTY_TOKEN_HASH = 0xF000_0000;
 const   INVALID_TOKEN_HASH = 0xFFFF_FFFF;
 
 /******************************************************************************/
-
-// See the following as short-lived registers, used during evaluation. They are
-// valid until the next evaluation.
-
-let $requestMethodBit = 0;
-let $requestTypeValue = 0;
-let $requestURL = '';
-let $requestURLRaw = '';
-let $requestHostname = '';
-let $requestAddress = '';
-let $docHostname = '';
-let $topHostname = '';
-let $tokenBeg = 0;
-let $patternMatchLeft = 0;
-let $patternMatchRight = 0;
-let $isBlockImportant = false;
 
 class HostnameDetails {
     #cache = new Map();
@@ -328,8 +300,52 @@ const $httpHeaders = {
     parsed: new Map(),
 };
 
-const resetRegisters = (fctxt, typeBits) => {
-    $requestURL = urlTokenizer.setURL(fctxt.url);
+/******************************************************************************/
+
+// See the following as short-lived registers, used during evaluation. They are
+// valid until the next evaluation.
+
+let $$ = null;
+let $urlTokenizer = null;
+let $destHNTrieContainer = null;
+let $origHNTrieContainer = null;
+let $bidiTrie = null;
+let $filterData = null;
+let $filterRefs = [];
+let $filterArgsToUnit = null;
+
+const initEngineRegisters = engine => {
+    if ( engine === $$ ) { return; }
+    $$ = engine;
+    ({
+        urlTokenizer: $urlTokenizer,
+        destHNTrieContainer: $destHNTrieContainer,
+        origHNTrieContainer: $origHNTrieContainer,
+        bidiTrie: $bidiTrie,
+        filterData: $filterData,
+        filterRefs: $filterRefs,
+        filterArgsToUnit: $filterArgsToUnit,
+    } = engine);
+};
+
+let $requestMethodBit = 0;
+let $requestTypeValue = 0;
+let $requestURL = '';
+let $requestURLRaw = '';
+let $requestHostname = '';
+let $requestAddress = '';
+let $docHostname = '';
+let $topHostname = '';
+let $tokenBeg = 0;
+let $patternMatchLeft = 0;
+let $patternMatchRight = 0;
+let $filterUnit = 0;
+let $catBits = 0;
+let $tokenHash = 0;
+let $isBlockImportant = false;
+
+const initMatchRegisters = (fctxt, typeBits) => {
+    $requestURL = $urlTokenizer.setURL(fctxt.url);
     $requestURLRaw = fctxt.url;
     $requestHostname = fctxt.getHostname();
     $requestMethodBit = fctxt.method || 0;
@@ -337,6 +353,7 @@ const resetRegisters = (fctxt, typeBits) => {
     $requestAddress = fctxt.getIPAddress();
     $docHostname = fctxt.getDocHostname();
     $topHostname = fctxt.getTabHostname();
+    $filterUnit = 0;
     $isBlockImportant = false;
 };
 
@@ -481,96 +498,54 @@ const CHAR_CLASS_SEPARATOR = 0b00000001;
 
 const isSeparatorChar = c => (charClassMap[c] & CHAR_CLASS_SEPARATOR) !== 0;
 
+const copyArrayContent = (src, des) => {
+    const n = src.length;
+    for ( let i = 0; i < n; i++ ) {
+        des[i] = src[i];
+    }
+};
+
 /******************************************************************************/
 
-const FILTER_DATA_PAGE_SIZE = 65536;
+const FILTER_DATA_PAGE_SIZE = 2**16;
 
 const roundToFilterDataPageSize =
     len => (len + FILTER_DATA_PAGE_SIZE-1) & ~(FILTER_DATA_PAGE_SIZE-1);
 
-let filterData = new Int32Array(FILTER_DATA_PAGE_SIZE * 5);
-let filterDataWritePtr = 2;
 const filterDataGrow = len => {
-    if ( len <= filterData.length ) { return; }
+    if ( len <= $filterData.length ) { return; }
     const newLen = roundToFilterDataPageSize(len);
     const newBuf = new Int32Array(newLen);
-    newBuf.set(filterData);
-    filterData = newBuf;
+    newBuf.set($filterData);
+    $$.filterData = $filterData = newBuf;
 };
-const filterDataShrink = ( ) => {
-    const newLen = Math.max(
-        roundToFilterDataPageSize(filterDataWritePtr),
-        FILTER_DATA_PAGE_SIZE
-    );
-    if ( newLen >= filterData.length ) { return; }
-    const newBuf = new Int32Array(newLen);
-    newBuf.set(filterData.subarray(0, filterDataWritePtr));
-    filterData = newBuf;
+const filterDataAllocLen = len => {
+    const idata = $$.filterDataWritePtr;
+    $$.filterDataWritePtr += len;
+    if ( $$.filterDataWritePtr > $filterData.length ) {
+        filterDataGrow($$.filterDataWritePtr);
+    }
+    return idata;
 };
 const filterDataAlloc = (...args) => {
     const len = args.length;
     const idata = filterDataAllocLen(len);
     for ( let i = 0; i < len; i++ ) {
-        filterData[idata+i] = args[i];
-    }
-    return idata;
-};
-const filterDataAllocLen = len => {
-    const idata = filterDataWritePtr;
-    filterDataWritePtr += len;
-    if ( filterDataWritePtr > filterData.length ) {
-        filterDataGrow(filterDataWritePtr);
+        $filterData[idata+i] = args[i];
     }
     return idata;
 };
 const filterSequenceAdd = (a, b) => {
     const iseq = filterDataAllocLen(2);
-    filterData[iseq+0] = a;
-    filterData[iseq+1] = b;
+    $filterData[iseq+0] = a;
+    $filterData[iseq+1] = b;
     return iseq;
 };
-const filterDataReset = ( ) => {
-    filterData.fill(0);
-    filterDataWritePtr = 2;
-};
-const filterDataToSelfie = ( ) =>
-    filterData.subarray(0, filterDataWritePtr);
-
-const filterDataFromSelfie = selfie => {
-    if ( selfie instanceof Int32Array === false ) { return false; }
-    filterData = selfie;
-    filterDataWritePtr = selfie.length;
-    return true;
-};
-
-const filterRefs = [ null ];
-let filterRefsWritePtr = 1;
 const filterRefAdd = ref => {
-    const i = filterRefsWritePtr;
-    filterRefs[i] = ref;
-    filterRefsWritePtr += 1;
+    const i = $filterRefs.length;
+    $filterRefs[i] = ref;
     return i;
 };
-const filterRefsReset = ( ) => {
-    filterRefs.fill(null);
-    filterRefsWritePtr = 1;
-};
-const filterRefsToSelfie = ( ) =>
-    filterRefs.slice(0, filterRefsWritePtr);
-
-const filterRefsFromSelfie = selfie => {
-    if ( Array.isArray(selfie) === false ) { return false; }
-    for ( let i = 0, n = selfie.length; i < n; i++ ) {
-        filterRefs[i] = selfie[i];
-    }
-    filterRefsWritePtr = selfie.length;
-    return true;
-};
-
-/******************************************************************************/
-
-const origHNTrieContainer = new HNTrieContainer();
-const destHNTrieContainer = new HNTrieContainer();
 
 /******************************************************************************/
 
@@ -578,15 +553,13 @@ const bidiTrieMatchExtra = (l, r, ix) => {
     for (;;) {
         $patternMatchLeft = l;
         $patternMatchRight = r;
-        const iu = filterData[ix+0];
+        const iu = $filterData[ix+0];
         if ( filterMatch(iu) ) { return iu; }
-        ix = filterData[ix+1];
+        ix = $filterData[ix+1];
         if ( ix === 0 ) { break; }
     }
     return 0;
 };
-
-const bidiTrie = new BidiTrieContainer(bidiTrieMatchExtra);
 
 /*******************************************************************************
 
@@ -598,8 +571,7 @@ const bidiTrie = new BidiTrieContainer(bidiTrieMatchExtra);
 */
 
 const filterClasses = [];
-const filterArgsToUnit = new Map();
-let   filterClassIdGenerator = 0;
+let filterClassIdGenerator = 0;
 
 const registerFilterClass = fc => {
     const fid = filterClassIdGenerator++;
@@ -615,26 +587,27 @@ const filterFromCompiled = args => {
         return fc.fromCompiled(args);
     }
     const key = `${fc.fidstr} ${(keygen(args) || '')}`;
-    let idata = filterArgsToUnit.get(key);
+    let idata = $filterArgsToUnit.get(key);
     if ( idata !== undefined ) { return idata; }
     idata = fc.fromCompiled(args);
-    filterArgsToUnit.set(key, idata);
+    $filterArgsToUnit.set(key, idata);
     return idata;
 };
 
 const filterGetClass = idata => {
-    return filterClasses[filterData[idata+0]];
+    return filterClasses[$filterData[idata+0]];
 };
 
-const filterMatch = idata => filterClasses[filterData[idata+0]].match(idata);
+const filterMatch = idata =>
+    filterClasses[$filterData[idata+0]].match(idata);
 
 const filterHasOriginHit = idata => {
-    const fc = filterClasses[filterData[idata+0]];
+    const fc = filterClasses[$filterData[idata+0]];
     return fc.hasOriginHit !== undefined && fc.hasOriginHit(idata);
 };
 
 const filterGetDomainOpt = (idata, out) => {
-    const fc = filterClasses[filterData[idata+0]];
+    const fc = filterClasses[$filterData[idata+0]];
     if ( fc.getDomainOpt === undefined ) { return; }
     const fromOpt = fc.getDomainOpt(idata);
     if ( out === undefined ) { return fromOpt; }
@@ -642,7 +615,7 @@ const filterGetDomainOpt = (idata, out) => {
 };
 
 const filterGetRegexPattern = (idata, out) => {
-    const fc = filterClasses[filterData[idata+0]];
+    const fc = filterClasses[$filterData[idata+0]];
     if ( fc.hasRegexPattern === undefined ) { return; }
     const reStr = fc.getRegexPattern(idata);
     if ( out === undefined ) { return reStr; }
@@ -650,31 +623,31 @@ const filterGetRegexPattern = (idata, out) => {
 };
 
 const filterIsBidiTrieable = idata => {
-    const fc = filterClasses[filterData[idata+0]];
+    const fc = filterClasses[$filterData[idata+0]];
     if ( fc.isBidiTrieable === undefined ) { return false; }
     return fc.isBidiTrieable(idata) === true;
 };
 
 const filterToBidiTrie = idata => {
-    const fc = filterClasses[filterData[idata+0]];
+    const fc = filterClasses[$filterData[idata+0]];
     if ( fc.toBidiTrie === undefined ) { return; }
     return fc.toBidiTrie(idata);
 };
 
 const filterMatchAndFetchModifiers = (idata, env) => {
-    const fc = filterClasses[filterData[idata+0]];
+    const fc = filterClasses[$filterData[idata+0]];
     if ( fc.matchAndFetchModifiers === undefined ) { return; }
     return fc.matchAndFetchModifiers(idata, env);
 };
 
 const filterGetModifierType = idata => {
-    const fc = filterClasses[filterData[idata+0]];
+    const fc = filterClasses[$filterData[idata+0]];
     if ( fc.getModifierType === undefined ) { return; }
     return fc.getModifierType(idata);
 };
 
 const filterLogData = (idata, details) => {
-    const fc = filterClasses[filterData[idata+0]];
+    const fc = filterClasses[$filterData[idata+0]];
     if ( fc.logData === undefined ) { return; }
     fc.logData(idata, details);
 };
@@ -817,25 +790,25 @@ registerFilterClass(FilterImportant);
 
 class FilterPatternPlain {
     static isBidiTrieable(idata) {
-        return filterData[idata+2] <= 255;
+        return $filterData[idata+2] <= 255;
     }
 
     static toBidiTrie(idata) {
         return {
-            i: filterData[idata+1],
-            n: filterData[idata+2],
-            itok: filterData[idata+3],
+            i: $filterData[idata+1],
+            n: $filterData[idata+2],
+            itok: $filterData[idata+3],
         };
     }
 
     static match(idata) {
         const left = $tokenBeg;
-        const n = filterData[idata+2];
+        const n = $filterData[idata+2];
         if (
-            bidiTrie.startsWith(
+            $bidiTrie.startsWith(
                 left,
-                bidiTrie.getHaystackLen(),
-                filterData[idata+1],
+                $bidiTrie.getHaystackLen(),
+                $filterData[idata+1],
                 n
             ) === 0
         ) {
@@ -859,10 +832,10 @@ class FilterPatternPlain {
 
     static fromCompiled(args) {
         const idata = filterDataAllocLen(4);
-        filterData[idata+0] = args[0];                          // fid
-        filterData[idata+1] = bidiTrie.storeString(args[1]);    // i
-        filterData[idata+2] = args[1].length;                   // n   
-        filterData[idata+3] = args[2];                          // tokenBeg
+        $filterData[idata+0] = args[0];                        // fid
+        $filterData[idata+1] = $bidiTrie.storeString(args[1]); // i
+        $filterData[idata+2] = args[1].length;                 // n   
+        $filterData[idata+3] = args[2];                        // tokenBeg
         return idata;
     }
 
@@ -876,26 +849,26 @@ class FilterPatternPlain {
     }
 
     static logData(idata, details) {
-        const s = bidiTrie.extractString(
-            filterData[idata+1],
-            filterData[idata+2]
+        const s = $bidiTrie.extractString(
+            $filterData[idata+1],
+            $filterData[idata+2]
         );
         details.pattern.push(s);
         details.regex.push(restrFromPlainPattern(s));
         // https://github.com/gorhill/uBlock/issues/3037
         //   Make sure the logger reflects accurately internal match, taking
         //   into account MAX_TOKEN_LENGTH.
-        if ( /^[0-9a-z%]{1,6}$/i.exec(s.slice(filterData[idata+3])) !== null ) {
+        if ( /^[0-9a-z%]{1,6}$/i.exec(s.slice($filterData[idata+3])) !== null ) {
             details.regex.push('(?![0-9A-Za-z%])');
         }
     }
 
     static dumpInfo(idata) {
-        const pattern = bidiTrie.extractString(
-            filterData[idata+1],
-            filterData[idata+2]
+        const pattern = $bidiTrie.extractString(
+            $filterData[idata+1],
+            $filterData[idata+2]
         );
-        return `${pattern} ${filterData[idata+3]}`;
+        return `${pattern} ${$filterData[idata+3]}`;
     }
 }
 
@@ -907,12 +880,12 @@ registerFilterClass(FilterPatternPlain);
 class FilterPatternPlain1 extends FilterPatternPlain {
     static match(idata) {
         const left = $tokenBeg - 1;
-        const n = filterData[idata+2];
+        const n = $filterData[idata+2];
         if (
-            bidiTrie.startsWith(
+            $bidiTrie.startsWith(
                 left,
-                bidiTrie.getHaystackLen(),
-                filterData[idata+1],
+                $bidiTrie.getHaystackLen(),
+                $filterData[idata+1],
                 n
             ) === 0
         ) {
@@ -929,13 +902,13 @@ registerFilterClass(FilterPatternPlain1);
 
 class FilterPatternPlainX extends FilterPatternPlain {
     static match(idata) {
-        const left = $tokenBeg - filterData[idata+3];
-        const n = filterData[idata+2];
+        const left = $tokenBeg - $filterData[idata+3];
+        const n = $filterData[idata+2];
         if (
-            bidiTrie.startsWith(
+            $bidiTrie.startsWith(
                 left,
-                bidiTrie.getHaystackLen(),
-                filterData[idata+1],
+                $bidiTrie.getHaystackLen(),
+                $filterData[idata+1],
                 n
             ) === 0
         ) {
@@ -958,16 +931,16 @@ class FilterPatternGeneric {
 
     static getRegexPattern(idata) {
         return restrFromGenericPattern(
-            bidiTrie.extractString(
-                filterData[idata+1],
-                filterData[idata+2]
+            $bidiTrie.extractString(
+                $filterData[idata+1],
+                $filterData[idata+2]
             ),
-            filterData[idata+3]
+            $filterData[idata+3]
         );
     }
 
     static match(idata) {
-        const refs = filterRefs[filterData[idata+4]];
+        const refs = $filterRefs[$filterData[idata+4]];
         if ( refs.$re === null ) {
             refs.$re = new RegExp(this.getRegexPattern(idata));
         }
@@ -986,11 +959,11 @@ class FilterPatternGeneric {
 
     static fromCompiled(args) {
         const idata = filterDataAllocLen(5);
-        filterData[idata+0] = args[0];                          // fid
-        filterData[idata+1] = bidiTrie.storeString(args[1]);    // i
-        filterData[idata+2] = args[1].length;                   // n
-        filterData[idata+3] = args[2];                          // anchor
-        filterData[idata+4] = filterRefAdd({ $re: null });
+        $filterData[idata+0] = args[0];                        // fid
+        $filterData[idata+1] = $bidiTrie.storeString(args[1]); // i
+        $filterData[idata+2] = args[1].length;                 // n
+        $filterData[idata+3] = args[2];                        // anchor
+        $filterData[idata+4] = filterRefAdd({ $re: null });
         return idata;
     }
 
@@ -1021,15 +994,15 @@ class FilterPatternGeneric {
 
     static logData(idata, details) {
         details.pattern.length = 0;
-        const anchor = filterData[idata+3];
+        const anchor = $filterData[idata+3];
         if ( (anchor & 0b100) !== 0 ) {
             details.pattern.push('||');
         } else if ( (anchor & 0b010) !== 0 ) {
             details.pattern.push('|');
         }
-        const s = bidiTrie.extractString(
-            filterData[idata+1],
-            filterData[idata+2]
+        const s = $bidiTrie.extractString(
+            $filterData[idata+1],
+            $filterData[idata+2]
         );
         details.pattern.push(s);
         if ( (anchor & 0b001) !== 0 ) {
@@ -1040,9 +1013,9 @@ class FilterPatternGeneric {
     }
 
     static dumpInfo(idata) {
-        return bidiTrie.extractString(
-            filterData[idata+1],
-            filterData[idata+2]
+        return $bidiTrie.extractString(
+            $filterData[idata+1],
+            $filterData[idata+2]
         );
     }
 }
@@ -1056,11 +1029,11 @@ registerFilterClass(FilterPatternGeneric);
 class FilterAnchorHnLeft {
     static match(idata) {
         const len = $requestHostname.length;
-        const haystackCodes = bidiTrie.haystack;
-        let lastBeg = filterData[idata+2];
-        let lastEnd = filterData[idata+3];
+        const haystackCodes = $bidiTrie.haystack;
+        let lastBeg = $filterData[idata+2];
+        let lastEnd = $filterData[idata+3];
         if (
-            len !== filterData[idata+1] ||
+            len !== $filterData[idata+1] ||
             lastBeg === -1 ||
             haystackCodes[lastBeg-3] !== 0x3A /* ':' */ ||
             haystackCodes[lastBeg-2] !== 0x2F /* '/' */ ||
@@ -1069,7 +1042,7 @@ class FilterAnchorHnLeft {
             lastBeg = len !== 0 ? haystackCodes.indexOf(0x3A) : -1;
             if ( lastBeg !== -1 ) {
                 if (
-                    lastBeg >= bidiTrie.getHaystackLen() ||
+                    lastBeg >= $bidiTrie.getHaystackLen() ||
                     haystackCodes[lastBeg+1] !== 0x2F ||
                     haystackCodes[lastBeg+2] !== 0x2F
                 ) {
@@ -1082,9 +1055,9 @@ class FilterAnchorHnLeft {
             } else {
                 lastEnd = -1;
             }
-            filterData[idata+1] = len;
-            filterData[idata+2] = lastBeg;
-            filterData[idata+3] = lastEnd;
+            $filterData[idata+1] = len;
+            $filterData[idata+2] = lastBeg;
+            $filterData[idata+3] = lastEnd;
         }
         const left = $patternMatchLeft;
         return left < lastEnd && (
@@ -1099,10 +1072,10 @@ class FilterAnchorHnLeft {
 
     static fromCompiled(args) {
         const idata = filterDataAllocLen(4);
-        filterData[idata+0] = args[0];  // fid
-        filterData[idata+1] = 0;        // lastLen
-        filterData[idata+2] = -1;       // lastBeg
-        filterData[idata+3] = -1;       // lastEnd
+        $filterData[idata+0] = args[0];  // fid
+        $filterData[idata+1] = 0;        // lastLen
+        $filterData[idata+2] = -1;       // lastBeg
+        $filterData[idata+3] = -1;       // lastEnd
         return idata;
     }
 
@@ -1124,7 +1097,7 @@ registerFilterClass(FilterAnchorHnLeft);
 
 class FilterAnchorHn extends FilterAnchorHnLeft {
     static match(idata) {
-        return super.match(idata) && filterData[idata+3] === $patternMatchRight;
+        return super.match(idata) && $filterData[idata+3] === $patternMatchRight;
     }
 
     static compile() {
@@ -1213,7 +1186,7 @@ registerFilterClass(FilterAnchorRight);
 class FilterTrailingSeparator {
     static match() {
         if ( $patternMatchRight === $requestURL.length ) { return true; }
-        if ( isSeparatorChar(bidiTrie.haystack[$patternMatchRight]) ) {
+        if ( isSeparatorChar($bidiTrie.haystack[$patternMatchRight]) ) {
             $patternMatchRight += 1;
             return true;
         }
@@ -1251,18 +1224,18 @@ class FilterRegex {
     }
 
     static getRegexPattern(idata) {
-        return bidiTrie.extractString(
-            filterData[idata+1],
-            filterData[idata+2]
+        return $bidiTrie.extractString(
+            $filterData[idata+1],
+            $filterData[idata+2]
         );
     }
 
     static match(idata) {
-        const refs = filterRefs[filterData[idata+4]];
+        const refs = $filterRefs[$filterData[idata+4]];
         if ( refs.$re === null ) {
             refs.$re = new RegExp(
                 this.getRegexPattern(idata),
-                filterData[idata+3] === 0 ? 'i' : ''
+                $filterData[idata+3] === 0 ? 'i' : ''
             );
         }
         if ( refs.$re.test($requestURLRaw) === false ) { return false; }
@@ -1279,11 +1252,11 @@ class FilterRegex {
 
     static fromCompiled(args) {
         const idata = filterDataAllocLen(5);
-        filterData[idata+0] = args[0];                          // fid
-        filterData[idata+1] = bidiTrie.storeString(args[1]);    // i
-        filterData[idata+2] = args[1].length;                   // n
-        filterData[idata+3] = args[2];                          // match-case
-        filterData[idata+4] = filterRefAdd({ $re: null });
+        $filterData[idata+0] = args[0];                        // fid
+        $filterData[idata+1] = $bidiTrie.storeString(args[1]); // i
+        $filterData[idata+2] = args[1].length;                 // n
+        $filterData[idata+3] = args[2];                        // match-case
+        $filterData[idata+4] = filterRefAdd({ $re: null });
         return idata;
     }
 
@@ -1305,14 +1278,14 @@ class FilterRegex {
     }
 
     static logData(idata, details) {
-        const s = bidiTrie.extractString(
-            filterData[idata+1],
-            filterData[idata+2]
+        const s = $bidiTrie.extractString(
+            $filterData[idata+1],
+            $filterData[idata+2]
         );
         details.pattern.push('/', s, '/');
         details.regex.push(s);
         details.isRegex = true;
-        if ( filterData[idata+3] !== 0 ) {
+        if ( $filterData[idata+3] !== 0 ) {
             details.options.push('match-case');
         }
     }
@@ -1320,12 +1293,12 @@ class FilterRegex {
     static dumpInfo(idata) {
         return [
             '/',
-            bidiTrie.extractString(
-                filterData[idata+1],
-                filterData[idata+2]
+            $bidiTrie.extractString(
+                $filterData[idata+1],
+                $filterData[idata+2]
             ),
             '/',
-            filterData[idata+3] !== 0 ? ' (match-case)' : '',
+            $filterData[idata+3] !== 0 ? ' (match-case)' : '',
         ].join('');
     }
 }
@@ -1339,8 +1312,8 @@ registerFilterClass(FilterRegex);
 class FilterMethod {
     static match(idata) {
         if ( $requestMethodBit === 0 ) { return false; }
-        const methodBits = filterData[idata+1];
-        const notMethodBits = filterData[idata+2];
+        const methodBits = $filterData[idata+1];
+        const notMethodBits = $filterData[idata+2];
         return (methodBits !== 0 && ($requestMethodBit & methodBits) !== 0) ||
                (notMethodBits !== 0 && ($requestMethodBit & notMethodBits) === 0);
     }
@@ -1351,9 +1324,9 @@ class FilterMethod {
 
     static fromCompiled(args) {
         const idata = filterDataAllocLen(3);
-        filterData[idata+0] = args[0];  // fid
-        filterData[idata+1] = args[1];  // methodBits
-        filterData[idata+2] = args[2];  // notMethodBits
+        $filterData[idata+0] = args[0];  // fid
+        $filterData[idata+1] = args[1];  // methodBits
+        $filterData[idata+2] = args[2];  // notMethodBits
         return idata;
     }
 
@@ -1387,8 +1360,8 @@ class FilterMethod {
 
     static logData(idata, details) {
         const methods = [];
-        let methodBits = filterData[idata+1];
-        let notMethodBits = filterData[idata+2];
+        let methodBits = $filterData[idata+1];
+        let notMethodBits = $filterData[idata+2];
         for ( let i = 0; methodBits !== 0 || notMethodBits !== 0; i++ ) {
             const bit = 1 << i;
             const methodName = FilteringContext.getMethodName(bit);
@@ -1404,7 +1377,7 @@ class FilterMethod {
     }
 
     static dumpInfo(idata) {
-        return `0b${filterData[idata+1].toString(2)} 0b${filterData[idata+2].toString(2)}`;
+        return `0b${$filterData[idata+1].toString(2)} 0b${$filterData[idata+2].toString(2)}`;
     }
 }
 
@@ -1421,7 +1394,7 @@ registerFilterClass(FilterMethod);
 class FilterNotType {
     static match(idata) {
         return $requestTypeValue !== 0 &&
-            (filterData[idata+1] & (1 << ($requestTypeValue - 1))) === 0;
+            ($filterData[idata+1] & (1 << ($requestTypeValue - 1))) === 0;
     }
 
     static compile(details) {
@@ -1430,8 +1403,8 @@ class FilterNotType {
 
     static fromCompiled(args) {
         const idata = filterDataAllocLen(2);
-        filterData[idata+0] = args[0];  // fid
-        filterData[idata+1] = args[1];  // notTypeBits
+        $filterData[idata+0] = args[0];  // fid
+        $filterData[idata+1] = args[1];  // notTypeBits
         return idata;
     }
 
@@ -1463,7 +1436,7 @@ class FilterNotType {
     }
 
     static logData(idata, details) {
-        let bits = filterData[idata+1];
+        let bits = $filterData[idata+1];
         for ( let i = 1; bits !== 0 && i < typeValueToTypeName.length; i++ ) {
             const bit = 1 << (i - 1);
             if ( (bits & bit) === 0 ) { continue; }
@@ -1473,7 +1446,7 @@ class FilterNotType {
     }
 
     static dumpInfo(idata) {
-        return `0b${filterData[idata+1].toString(2)}`;
+        return `0b${$filterData[idata+1].toString(2)}`;
     }
 }
 
@@ -1623,17 +1596,17 @@ const compileDomainOpt = (ctors, iterable, prepend, units) => {
 
 class FilterDomainHit {
     static getDomainOpt(idata) {
-        return this.hntrieContainer.extractHostname(
-            filterData[idata+1],
-            filterData[idata+2]
+        return this.trieContainer.extractHostname(
+            $filterData[idata+1],
+            $filterData[idata+2]
         );
     }
 
     static match(idata) {
-        return this.hntrieContainer.matchesHostname(
+        return this.trieContainer.matchesHostname(
             this.getMatchTarget(),
-            filterData[idata+1],
-            filterData[idata+2]
+            $filterData[idata+1],
+            $filterData[idata+2]
         );
     }
 
@@ -1643,9 +1616,9 @@ class FilterDomainHit {
 
     static fromCompiled(args) {
         const idata = filterDataAllocLen(3);
-        filterData[idata+0] = args[0];                                     // fid
-        filterData[idata+1] = this.hntrieContainer.storeHostname(args[1]); // i
-        filterData[idata+2] = args[1].length;                              // n
+        $filterData[idata+0] = args[0];                                   // fid
+        $filterData[idata+1] = this.trieContainer.storeHostname(args[1]); // i
+        $filterData[idata+2] = args[1].length;                            // n
         return idata;
     }
 
@@ -1667,80 +1640,80 @@ class FilterDomainHit {
 
 class FilterDomainHitSet {
     static getDomainOpt(idata) {
-        return this.hntrieContainer.extractDomainOpt(
-            filterData[idata+1],
-            filterData[idata+2]
+        return this.trieContainer.extractDomainOpt(
+            $filterData[idata+1],
+            $filterData[idata+2]
         );
     }
 
     static getTrieCount(idata) {
-        const itrie = filterData[idata+4];
+        const itrie = $filterData[idata+4];
         if ( itrie === 0 ) { return 0; }
         return Array.from(
-            this.hntrieContainer.trieIterator(filterData[idata+4])
+            this.trieContainer.trieIterator($filterData[idata+4])
         ).length;
     }
 
     static getLastResult(idata) {
-        return filterData[idata+5];
+        return $filterData[idata+5];
     }
 
     static getMatchedHostname(idata) {
-        const lastResult = filterData[idata+5];
+        const lastResult = $filterData[idata+5];
         if ( lastResult === -1 ) { return ''; }
         return this.getMatchTarget(lastResult >>> 8).slice(lastResult & 0xFF);
     }
 
     static match(idata) {
-        const refs = filterRefs[filterData[idata+6]];
+        const refs = $filterRefs[$filterData[idata+6]];
         const docHostname = this.getMatchTarget(0b01);
         if ( docHostname === refs.$last ) {
-            return filterData[idata+5] !== -1;
+            return $filterData[idata+5] !== -1;
         }
         refs.$last = docHostname;
-        const which = filterData[idata+3];
-        const itrie = filterData[idata+4] || this.toTrie(idata);
+        const which = $filterData[idata+3];
+        const itrie = $filterData[idata+4] || this.toTrie(idata);
         if ( itrie === 0 ) { return false; }
         if ( (which & 0b01) !== 0 ) {
-            const pos = this.hntrieContainer
+            const pos = this.trieContainer
                 .setNeedle(docHostname)
                 .matches(itrie);
             if ( pos !== -1 ) {
-                filterData[idata+5] = 0b01 << 8 | pos;
+                $filterData[idata+5] = 0b01 << 8 | pos;
                 return true;
             }
         }
         if ( (which & 0b10) !== 0 ) {
-            const pos = this.hntrieContainer
+            const pos = this.trieContainer
                 .setNeedle(this.getMatchTarget(0b10))
                 .matches(itrie);
             if ( pos !== -1 ) {
-                filterData[idata+5] = 0b10 << 8 | pos;
+                $filterData[idata+5] = 0b10 << 8 | pos;
                 return true;
             }
         }
-        filterData[idata+5] = -1;
+        $filterData[idata+5] = -1;
         return false;
     }
 
     static add(idata, hn) {
-        this.hntrieContainer.setNeedle(hn).add(filterData[idata+4]);
-        filterData[idata+3] |= hn.charCodeAt(hn.length - 1) !== 0x2A /* '*' */
+        this.trieContainer.setNeedle(hn).add($filterData[idata+4]);
+        $filterData[idata+3] |= hn.charCodeAt(hn.length - 1) !== 0x2A /* '*' */
             ? 0b01
             : 0b10;
-        filterData[idata+5] = -1;
-        filterRefs[filterData[idata+6]].$last = '';
+        $filterData[idata+5] = -1;
+        $filterRefs[$filterData[idata+6]].$last = '';
     }
 
     static create(fid = -1) {
         const idata = filterDataAllocLen(7);
-        filterData[idata+0] = fid !== -1 ? fid : this.fid;
-        filterData[idata+1] = 0;
-        filterData[idata+2] = 0;
-        filterData[idata+3] = 0;
-        filterData[idata+4] = this.hntrieContainer.createTrie();
-        filterData[idata+5] = -1;           // $lastResult
-        filterData[idata+6] = filterRefAdd({ $last: '' });
+        $filterData[idata+0] = fid !== -1 ? fid : this.fid;
+        $filterData[idata+1] = 0;
+        $filterData[idata+2] = 0;
+        $filterData[idata+3] = 0;
+        $filterData[idata+4] = this.trieContainer.createTrie();
+        $filterData[idata+5] = -1;           // $lastResult
+        $filterData[idata+6] = filterRefAdd({ $last: '' });
         return idata;
     }
 
@@ -1753,13 +1726,13 @@ class FilterDomainHitSet {
 
     static fromCompiled(args) {
         const idata = filterDataAllocLen(7);
-        filterData[idata+0] = args[0];      // fid
-        filterData[idata+1] = this.hntrieContainer.storeDomainOpt(args[1]);
-        filterData[idata+2] = args[1].length;
-        filterData[idata+3] = args[2];      // which
-        filterData[idata+4] = 0;            // itrie
-        filterData[idata+5] = -1;           // $lastResult
-        filterData[idata+6] = filterRefAdd({ $last: '' });
+        $filterData[idata+0] = args[0];      // fid
+        $filterData[idata+1] = this.trieContainer.storeDomainOpt(args[1]);
+        $filterData[idata+2] = args[1].length;
+        $filterData[idata+3] = args[2];      // which
+        $filterData[idata+4] = 0;            // itrie
+        $filterData[idata+5] = -1;           // $lastResult
+        $filterData[idata+6] = filterRefAdd({ $last: '' });
         return idata;
     }
 
@@ -1773,11 +1746,11 @@ class FilterDomainHitSet {
     }
 
     static toTrie(idata) {
-        if ( filterData[idata+2] === 0 ) { return 0; }
-        const itrie = filterData[idata+4] =
-            this.hntrieContainer.createTrieFromStoredDomainOpt(
-                filterData[idata+1],
-                filterData[idata+2]
+        if ( $filterData[idata+2] === 0 ) { return 0; }
+        const itrie = $filterData[idata+4] =
+            this.trieContainer.createTrieFromStoredDomainOpt(
+                $filterData[idata+1],
+                $filterData[idata+2]
             );
         return itrie;
     }
@@ -1787,7 +1760,7 @@ class FilterDomainHitSet {
     }
 
     static dumpInfo(idata) {
-        return `0b${filterData[idata+3].toString(2)} ${this.getDomainOpt(idata)}`;
+        return `0b${$filterData[idata+3].toString(2)} ${this.getDomainOpt(idata)}`;
     }
 }
 
@@ -1795,12 +1768,12 @@ class FilterDomainHitSet {
 
 class FilterDomainRegexHit {
     static getDomainOpt(idata) {
-        const ref = filterRefs[filterData[idata+1]];
+        const ref = $filterRefs[$filterData[idata+1]];
         return ref.restr;
     }
 
     static match(idata) {
-        const ref = filterRefs[filterData[idata+1]];
+        const ref = $filterRefs[$filterData[idata+1]];
         if ( ref.$re === null ) {
             ref.$re = new RegExp(ref.restr.slice(1,-1));
         }
@@ -1813,8 +1786,8 @@ class FilterDomainRegexHit {
 
     static fromCompiled(args) {
         const idata = filterDataAllocLen(2);
-        filterData[idata+0] = args[0];  // fid
-        filterData[idata+1] = filterRefAdd({ restr: args[1], $re: null });
+        $filterData[idata+0] = args[0];  // fid
+        $filterData[idata+1] = filterRefAdd({ restr: args[1], $re: null });
         return idata;
     }
 
@@ -1854,10 +1827,11 @@ class FilterFromDomainHit extends FilterDomainHit {
     static logData(idata, details) {
         details.fromDomains.push(this.getDomainOpt(idata));
     }
+
+    static get trieContainer() {
+        return $origHNTrieContainer;
+    }
 }
-Object.defineProperty(FilterFromDomainHit, 'hntrieContainer', {
-    value: origHNTrieContainer
-});
 
 class FilterFromDomainMiss extends FilterFromDomainHit {
     static hasOriginHit() {
@@ -1907,10 +1881,11 @@ class FilterFromDomainHitSet extends FilterDomainHitSet {
     static logData(idata, details) {
         details.fromDomains.push(this.getDomainOpt(idata));
     }
+
+    static get trieContainer() {
+        return $origHNTrieContainer;
+    }
 }
-Object.defineProperty(FilterFromDomainHitSet, 'hntrieContainer', {
-    value: origHNTrieContainer
-});
 
 class FilterFromDomainMissSet extends FilterFromDomainHitSet {
     static hasOriginHit() {
@@ -1999,10 +1974,11 @@ class FilterToDomainHit extends FilterDomainHit {
     static logData(idata, details) {
         details.toDomains.push(this.getDomainOpt(idata));
     }
+
+    static get trieContainer() {
+        return $destHNTrieContainer;
+    }
 }
-Object.defineProperty(FilterToDomainHit, 'hntrieContainer', {
-    value: destHNTrieContainer
-});
 
 class FilterToDomainMiss extends FilterToDomainHit {
     static get dnrConditionName() {
@@ -2044,10 +2020,11 @@ class FilterToDomainHitSet extends FilterDomainHitSet {
     static logData(idata, details) {
         details.toDomains.push(this.getDomainOpt(idata));
     }
+
+    static get trieContainer() {
+        return $destHNTrieContainer;
+    }
 }
-Object.defineProperty(FilterToDomainHitSet, 'hntrieContainer', {
-    value: destHNTrieContainer
-});
 
 class FilterToDomainMissSet extends FilterToDomainHitSet {
     static match(idata) {
@@ -2134,10 +2111,11 @@ class FilterTopDomainHit extends FilterDomainHit {
     static logData(idata, details) {
         details.topDomains.push(this.getDomainOpt(idata));
     }
+
+    static get trieContainer() {
+        return $origHNTrieContainer;
+    }
 }
-Object.defineProperty(FilterTopDomainHit, 'hntrieContainer', {
-    value: origHNTrieContainer
-});
 
 class FilterTopDomainMiss extends FilterTopDomainHit {
     static get dnrConditionName() {
@@ -2179,10 +2157,11 @@ class FilterTopDomainHitSet extends FilterDomainHitSet {
     static logData(idata, details) {
         details.topDomains.push(this.getDomainOpt(idata));
     }
+
+    static get trieContainer() {
+        return $origHNTrieContainer;
+    }
 }
-Object.defineProperty(FilterTopDomainHitSet, 'hntrieContainer', {
-    value: origHNTrieContainer
-});
 
 class FilterTopDomainMissSet extends FilterTopDomainHitSet {
     static match(idata) {
@@ -2268,7 +2247,7 @@ registerFilterClass(FilterDenyAllow);
 
 class FilterModifier {
     static getModifierType(idata) {
-        return filterData[idata+2];
+        return $filterData[idata+2];
     }
 
     static match() {
@@ -2291,10 +2270,10 @@ class FilterModifier {
 
     static fromCompiled(args) {
         const idata = filterDataAllocLen(4);
-        filterData[idata+0] = args[0];          // fid
-        filterData[idata+1] = args[1];          // actionBits
-        filterData[idata+2] = args[2];          // type
-        filterData[idata+3] = filterRefAdd({
+        $filterData[idata+0] = args[0];          // fid
+        $filterData[idata+1] = args[1];          // actionBits
+        $filterData[idata+2] = args[2];          // type
+        $filterData[idata+3] = filterRefAdd({
             value: args[3],
             $cache: null,
         });
@@ -2312,8 +2291,8 @@ class FilterModifier {
     }
 
     static logData(idata, details) {
-        let opt = modifierNameFromType.get(filterData[idata+2]);
-        const refs = filterRefs[filterData[idata+3]];
+        let opt = modifierNameFromType.get($filterData[idata+2]);
+        const refs = $filterRefs[$filterData[idata+3]];
         if ( refs.value !== '' ) {
             opt += `=${LogData.requote(refs.value)}`;
         }
@@ -2321,8 +2300,8 @@ class FilterModifier {
     }
 
     static dumpInfo(idata) {
-        const s = modifierNameFromType.get(filterData[idata+2]);
-        const refs = filterRefs[filterData[idata+3]];
+        const s = modifierNameFromType.get($filterData[idata+2]);
+        const refs = $filterRefs[$filterData[idata+3]];
         if ( refs.value === '' ) { return s; }
         return `${s}=${refs.value}`;
     }
@@ -2335,11 +2314,12 @@ registerFilterClass(FilterModifier);
 
 class FilterModifierResult {
     constructor(imodifierunit, env) {
+        this.engine = $$;
         this.imodifierunit = imodifierunit;
-        this.refs = filterRefs[filterData[imodifierunit+3]];
+        this.refs = $filterRefs[$filterData[imodifierunit+3]];
         this.ireportedunit = env.iunit;
         this.th = env.th;
-        this.bits = (env.bits & ~BLOCKALLOW_REALM) | filterData[imodifierunit+1];
+        this.bits = (env.bits & ~BLOCKALLOW_REALM) | $filterData[imodifierunit+1];
     }
 
     get result() {
@@ -2359,6 +2339,7 @@ class FilterModifierResult {
     }
 
     logData() {
+        initEngineRegisters(this.engine);
         const r = new LogData(this.bits, this.th, this.ireportedunit);
         r.result = this.result;
         r.modifier = true;
@@ -2376,22 +2357,22 @@ class FilterCollection {
     }
 
     static forEach(idata, fn) {
-        let i = filterData[idata+1];
+        let i = $filterData[idata+1];
         if ( i === 0 ) { return; }
         do {
-            const iunit = filterData[i+0];
+            const iunit = $filterData[i+0];
             const r = fn(iunit);
             if ( r !== undefined ) { return r; }
-            i = filterData[i+1];
+            i = $filterData[i+1];
         } while ( i !== 0 );
     }
 
     static unshift(idata, iunit) {
-        filterData[idata+1] = filterSequenceAdd(iunit, filterData[idata+1]);
+        $filterData[idata+1] = filterSequenceAdd(iunit, $filterData[idata+1]);
     }
 
     static shift(idata) {
-        filterData[idata+1] = filterData[filterData[idata+1]+1];
+        $filterData[idata+1] = $filterData[$filterData[idata+1]+1];
     }
 
     static create(fid = -1) {
@@ -2415,8 +2396,8 @@ class FilterCollection {
             inext = filterSequenceAdd(iunit, inext);
         }
         const idata = filterDataAllocLen(2);
-        filterData[idata+0] = args[0];  // fid
-        filterData[idata+1] = inext;    // i
+        $filterData[idata+0] = args[0];  // fid
+        $filterData[idata+1] = inext;    // i
         return idata;
     }
 
@@ -2459,10 +2440,10 @@ class FilterDomainHitAny extends FilterCollection {
     }
 
     static match(idata) {
-        let i = filterData[idata+1];
+        let i = $filterData[idata+1];
         while ( i !== 0 ) {
-            if ( filterMatch(filterData[i+0]) ) { return true; }
-            i = filterData[i+1];
+            if ( filterMatch($filterData[i+0]) ) { return true; }
+            i = $filterData[i+1];
         }
         return false;
     }
@@ -2484,12 +2465,12 @@ class FilterCompositeAll extends FilterCollection {
     // FilterPatternPlain is assumed to be first filter in sequence. This can
     // be revisited if needed.
     static isBidiTrieable(idata) {
-        return filterIsBidiTrieable(filterData[filterData[idata+1]+0]);
+        return filterIsBidiTrieable($filterData[$filterData[idata+1]+0]);
     }
 
     static toBidiTrie(idata) {
-        const iseq = filterData[idata+1];
-        const details = filterToBidiTrie(filterData[iseq+0]);
+        const iseq = $filterData[idata+1];
+        const details = filterToBidiTrie($filterData[iseq+0]);
         this.shift(idata);
         return details;
     }
@@ -2524,12 +2505,12 @@ class FilterCompositeAll extends FilterCollection {
     }
 
     static match(idata) {
-        let i = filterData[idata+1];
+        let i = $filterData[idata+1];
         while ( i !== 0 ) {
-            if ( filterMatch(filterData[i+0]) !== true ) {
+            if ( filterMatch($filterData[i+0]) !== true ) {
                 return false;
             }
-            i = filterData[i+1];
+            i = $filterData[i+1];
         }
         return true;
     }
@@ -2539,14 +2520,14 @@ class FilterCompositeAll extends FilterCollection {
     // not have to traverse the sequence to find the modifier filter
     // unit.
     static getModifierType(idata) {
-        const iseq = filterData[idata+1];
-        const iunit = filterData[iseq+0];
+        const iseq = $filterData[idata+1];
+        const iunit = $filterData[iseq+0];
         return filterGetModifierType(iunit);
     }
 
     static matchAndFetchModifiers(idata, env) {
-        const iseq = filterData[idata+1];
-        const iunit = filterData[iseq+0];
+        const iseq = $filterData[idata+1];
+        const iunit = $filterData[iseq+0];
         if (
             filterGetModifierType(iunit) === env.type &&
             this.match(idata)
@@ -2572,51 +2553,51 @@ registerFilterClass(FilterCompositeAll);
 
 class FilterHostnameDict {
     static getCount(idata) {
-        const itrie = filterData[idata+1];
+        const itrie = $filterData[idata+1];
         if ( itrie !== 0 ) {
-            return Array.from(destHNTrieContainer.trieIterator(itrie)).length;
+            return Array.from($destHNTrieContainer.trieIterator(itrie)).length;
         }
-        return filterRefs[filterData[idata+3]].length;
+        return $filterRefs[$filterData[idata+3]].length;
     }
 
     static match(idata) {
-        const itrie = filterData[idata+1] || this.optimize(idata);
+        const itrie = $filterData[idata+1] || this.optimize(idata);
         return (
-            filterData[idata+2] = destHNTrieContainer
+            $filterData[idata+2] = $destHNTrieContainer
                 .setNeedle($requestHostname)
                 .matches(itrie)
         ) !== -1;
     }
 
     static add(idata, hn) {
-        const itrie = filterData[idata+1];
+        const itrie = $filterData[idata+1];
         if ( itrie === 0 ) {
-            filterRefs[filterData[idata+3]].push(hn);
+            $filterRefs[$filterData[idata+3]].push(hn);
         } else {
-            destHNTrieContainer.setNeedle(hn).add(itrie);
+            $destHNTrieContainer.setNeedle(hn).add(itrie);
         }
     }
 
     static optimize(idata) {
-        const itrie = filterData[idata+1];
+        const itrie = $filterData[idata+1];
         if ( itrie !== 0 ) { return itrie; }
-        const hostnames = filterRefs[filterData[idata+3]];
-        filterData[idata+1] = destHNTrieContainer.createTrieFromIterable(hostnames);
-        filterRefs[filterData[idata+3]] = null;
-        return filterData[idata+1];
+        const hostnames = $filterRefs[$filterData[idata+3]];
+        $filterData[idata+1] = $destHNTrieContainer.createTrieFromIterable(hostnames);
+        $filterRefs[$filterData[idata+3]] = null;
+        return $filterData[idata+1];
     }
 
     static create() {
         const idata = filterDataAllocLen(4);
-        filterData[idata+0] = FilterHostnameDict.fid;   // fid
-        filterData[idata+1] = 0;                        // itrie
-        filterData[idata+2] = -1;                       // lastResult
-        filterData[idata+3] = filterRefAdd([]);         // []: hostnames
+        $filterData[idata+0] = FilterHostnameDict.fid;   // fid
+        $filterData[idata+1] = 0;                        // itrie
+        $filterData[idata+2] = -1;                       // lastResult
+        $filterData[idata+3] = filterRefAdd([]);         // []: hostnames
         return idata;
     }
 
     static logData(idata, details) {
-        const hostname = $requestHostname.slice(filterData[idata+2]);
+        const hostname = $requestHostname.slice($filterData[idata+2]);
         details.pattern.push('||', hostname, '^');
         details.regex.push(
             restrFromPlainPattern(hostname),
@@ -2701,8 +2682,8 @@ registerFilterClass(FilterHTTPJustOrigin);
 
 class FilterPlainTrie {
     static match(idata) {
-        if ( bidiTrie.matches(filterData[idata+1], $tokenBeg) !== 0 ) {
-            filterData[idata+2] = bidiTrie.$iu;
+        if ( $bidiTrie.matches($filterData[idata+1], $tokenBeg) !== 0 ) {
+            $filterData[idata+2] = $bidiTrie.$iu;
             return true;
         }
         return false;
@@ -2710,16 +2691,16 @@ class FilterPlainTrie {
 
     static create() {
         const idata = filterDataAllocLen(3);
-        filterData[idata+0] = FilterPlainTrie.fid;      // fid
-        filterData[idata+1] = bidiTrie.createTrie();    // itrie
-        filterData[idata+2] = 0;                        // matchedUnit
+        $filterData[idata+0] = FilterPlainTrie.fid;    // fid
+        $filterData[idata+1] = $bidiTrie.createTrie(); // itrie
+        $filterData[idata+2] = 0;                      // matchedUnit
         return idata;
     }
 
     static addUnitToTrie(idata, iunit) {
         const trieDetails = filterToBidiTrie(iunit);
-        const itrie = filterData[idata+1];
-        const id = bidiTrie.add(
+        const itrie = $filterData[idata+1];
+        const id = $bidiTrie.add(
             itrie,
             trieDetails.i,
             trieDetails.n,
@@ -2727,34 +2708,34 @@ class FilterPlainTrie {
         );
         // No point storing a pattern with conditions if the bidi-trie already
         // contain a pattern with no conditions.
-        const ix = bidiTrie.getExtra(id);
+        const ix = $bidiTrie.getExtra(id);
         if ( ix === 1 ) { return; }
         // If the newly stored pattern has no condition, short-circuit existing
         // ones since they will always be short-circuited by the condition-less
         // pattern.
         const fc = filterGetClass(iunit);
         if ( fc.isPatternPlain ) {
-            bidiTrie.setExtra(id, 1);
+            $bidiTrie.setExtra(id, 1);
             return;
         }
         // FilterCompositeAll is assumed here, i.e. with conditions.
         if ( fc === FilterCompositeAll && fc.getCount(iunit) === 1 ) {
-            iunit = filterData[filterData[iunit+1]+0];
+            iunit = $filterData[$filterData[iunit+1]+0];
         }
-        bidiTrie.setExtra(id, filterSequenceAdd(iunit, ix));
+        $bidiTrie.setExtra(id, filterSequenceAdd(iunit, ix));
     }
 
     static logData(idata, details) {
-        const s = $requestURL.slice(bidiTrie.$l, bidiTrie.$r);
+        const s = $requestURL.slice($bidiTrie.$l, $bidiTrie.$r);
         details.pattern.push(s);
         details.regex.push(restrFromPlainPattern(s));
-        if ( filterData[idata+2] !== -1 ) {
-            filterLogData(filterData[idata+2], details);
+        if ( $filterData[idata+2] !== -1 ) {
+            filterLogData($filterData[idata+2], details);
         }
     }
 
     static dumpInfo(idata) {
-        return `${Array.from(bidiTrie.trieIterator(filterData[idata+1])).length}`;
+        return `${Array.from($bidiTrie.trieIterator($filterData[idata+1])).length}`;
     }
 }
 
@@ -2764,96 +2745,96 @@ registerFilterClass(FilterPlainTrie);
 
 class FilterBucket extends FilterCollection {
     static getCount(idata) {
-        return filterData[idata+2];
+        return $filterData[idata+2];
     }
 
     static forEach(idata, fn) {
-        return super.forEach(filterData[idata+1], fn);
+        return super.forEach($filterData[idata+1], fn);
     }
 
     static match(idata) {
-        const icollection = filterData[idata+1];
-        let iseq = filterData[icollection+1];
+        const icollection = $filterData[idata+1];
+        let iseq = $filterData[icollection+1];
         while ( iseq !== 0 ) {
-            const iunit = filterData[iseq+0];
+            const iunit = $filterData[iseq+0];
             if ( filterMatch(iunit) ) {
-                filterData[idata+3] = iunit;
+                $filterData[idata+3] = iunit;
                 return true;
             }
-            iseq = filterData[iseq+1];
+            iseq = $filterData[iseq+1];
         }
         return false;
     }
 
     static matchAndFetchModifiers(idata, env) {
-        const icollection = filterData[idata+1];
-        let iseq = filterData[icollection+1];
+        const icollection = $filterData[idata+1];
+        let iseq = $filterData[icollection+1];
         while ( iseq !== 0 ) {
-            const iunit = filterData[iseq+0];
+            const iunit = $filterData[iseq+0];
             env.iunit = iunit;
             filterMatchAndFetchModifiers(iunit, env);
-            iseq = filterData[iseq+1];
+            iseq = $filterData[iseq+1];
         }
     }
 
     static unshift(idata, iunit) {
-        super.unshift(filterData[idata+1], iunit);
-        filterData[idata+2] += 1;
+        super.unshift($filterData[idata+1], iunit);
+        $filterData[idata+2] += 1;
     }
 
     static shift(idata) {
-        super.shift(filterData[idata+1]);
-        filterData[idata+2] -= 1;
+        super.shift($filterData[idata+1]);
+        $filterData[idata+2] -= 1;
     }
 
     static create() {
         const idata = filterDataAllocLen(4);
-        filterData[idata+0] = FilterBucket.fid;             // fid
-        filterData[idata+1] = FilterCollection.create();    // icollection
-        filterData[idata+2] = 0;                            // n
-        filterData[idata+3] = 0;                            // $matchedUnit
+        $filterData[idata+0] = FilterBucket.fid;            // fid
+        $filterData[idata+1] = FilterCollection.create();   // icollection
+        $filterData[idata+2] = 0;                           // n
+        $filterData[idata+3] = 0;                           // $matchedUnit
         return idata;
     }
 
     static logData(idata, details) {
-        filterLogData(filterData[idata+3], details);
+        filterLogData($filterData[idata+3], details);
     }
 
     static optimize(idata, optimizeBits = 0b11) {
         if ( (optimizeBits & 0b01) !== 0 ) {
-            if ( filterData[idata+2] >= 3 ) {
+            if ( $filterData[idata+2] >= 3 ) {
                 const iplaintrie = this.optimizePatternTests(idata);
                 if ( iplaintrie !== 0 ) {
-                    const icollection = filterData[idata+1];
-                    const i = filterData[icollection+1];
+                    const icollection = $filterData[idata+1];
+                    const i = $filterData[icollection+1];
                     if ( i === 0 ) { return iplaintrie; }
                     this.unshift(idata, iplaintrie);
                 }
             }
         }
         if ( (optimizeBits & 0b10) !== 0 ) {
-            if ( filterData[idata+2] >= 5 ) {
+            if ( $filterData[idata+2] >= 5 ) {
                 const ioptimized = this.optimizeMatch(
                     idata,
                     FilterBucketIfOriginHits,
                     5
                 );
                 if ( ioptimized !== 0 ) {
-                    const icollection = filterData[idata+1];
-                    const i = filterData[icollection+1];
+                    const icollection = $filterData[idata+1];
+                    const i = $filterData[icollection+1];
                     if ( i === 0 ) { return ioptimized; }
                     this.unshift(idata, ioptimized);
                 }
             }
-            if ( filterData[idata+2] >= 5 ) {
+            if ( $filterData[idata+2] >= 5 ) {
                 const ioptimized = this.optimizeMatch(
                     idata,
                     FilterBucketIfRegexHits,
                     5
                 );
                 if ( ioptimized !== 0 ) {
-                    const icollection = filterData[idata+1];
-                    const i = filterData[icollection+1];
+                    const icollection = $filterData[idata+1];
+                    const i = $filterData[icollection+1];
                     if ( i === 0 ) { return ioptimized; }
                     this.unshift(idata, ioptimized);
                 }
@@ -2863,28 +2844,28 @@ class FilterBucket extends FilterCollection {
     }
 
     static optimizePatternTests(idata) {
-        const isrccollection = filterData[idata+1];
+        const isrccollection = $filterData[idata+1];
         let n = 0;
-        let iseq = filterData[isrccollection+1];
+        let iseq = $filterData[isrccollection+1];
         do {
-            if ( filterIsBidiTrieable(filterData[iseq+0]) ) { n += 1; }
-            iseq = filterData[iseq+1];
+            if ( filterIsBidiTrieable($filterData[iseq+0]) ) { n += 1; }
+            iseq = $filterData[iseq+1];
         } while ( iseq !== 0 && n < 3 );
         if ( n < 3 ) { return 0; }
         const iplaintrie = FilterPlainTrie.create();
-        iseq = filterData[isrccollection+1];
+        iseq = $filterData[isrccollection+1];
         let iprev = 0;
         for (;;) {
-            const iunit = filterData[iseq+0];
-            const inext = filterData[iseq+1];
+            const iunit = $filterData[iseq+0];
+            const inext = $filterData[iseq+1];
             if ( filterIsBidiTrieable(iunit) ) {
                 FilterPlainTrie.addUnitToTrie(iplaintrie, iunit);
                 if ( iprev !== 0 ) {
-                    filterData[iprev+1] = inext;
+                    $filterData[iprev+1] = inext;
                 } else {
-                    filterData[isrccollection+1] = inext;
+                    $filterData[isrccollection+1] = inext;
                 }
-                filterData[idata+2] -= 1;
+                $filterData[idata+2] -= 1;
             } else {
                 iprev = iseq;
             }
@@ -2895,7 +2876,7 @@ class FilterBucket extends FilterCollection {
     }
 
     static optimizeMatch(idata, fc, min) {
-        const isrccollection = filterData[idata+1];
+        const isrccollection = $filterData[idata+1];
         const candidates = [];
         this.forEach(idata, iunit => {
             if ( fc.canCoalesce(iunit) === false ) { return; }
@@ -2903,25 +2884,25 @@ class FilterBucket extends FilterCollection {
         });
         if ( candidates.length < min ) { return 0; }
         const idesbucket = FilterBucket.create();
-        const idescollection = filterData[idesbucket+1];
+        const idescollection = $filterData[idesbucket+1];
         let coalesced;
-        let isrcseq = filterData[isrccollection+1];
+        let isrcseq = $filterData[isrccollection+1];
         let iprev = 0;
         for (;;) {
-            const iunit = filterData[isrcseq+0];
-            const inext = filterData[isrcseq+1];
+            const iunit = $filterData[isrcseq+0];
+            const inext = $filterData[isrcseq+1];
             if ( candidates.includes(iunit) ) {
                 coalesced = fc.coalesce(iunit, coalesced);
                 // move the sequence slot to new bucket
-                filterData[isrcseq+1] = filterData[idescollection+1];
-                filterData[idescollection+1] = isrcseq;
-                filterData[idesbucket+2] += 1;
+                $filterData[isrcseq+1] = $filterData[idescollection+1];
+                $filterData[idescollection+1] = isrcseq;
+                $filterData[idesbucket+2] += 1;
                 if ( iprev !== 0 ) {
-                    filterData[iprev+1] = inext;
+                    $filterData[iprev+1] = inext;
                 } else {
-                    filterData[isrccollection+1] = inext;
+                    $filterData[isrccollection+1] = inext;
                 }
-                filterData[idata+2] -= 1;
+                $filterData[idata+2] -= 1;
             } else {
                 iprev = isrcseq;
             }
@@ -2946,33 +2927,33 @@ registerFilterClass(FilterBucket);
 
 class FilterBucketIf extends FilterBucket {
     static getCount(idata) {
-        return super.getCount(filterData[idata+1]);
+        return super.getCount($filterData[idata+1]);
     }
 
     static forEach(idata, fn) {
-        return super.forEach(filterData[idata+1], fn);
+        return super.forEach($filterData[idata+1], fn);
     }
 
     static match(idata) {
-        return this.preTest(idata) && super.match(filterData[idata+1]);
+        return this.preTest(idata) && super.match($filterData[idata+1]);
     }
 
     static matchAndFetchModifiers(idata, env) {
         if ( this.preTest(idata) ) {
-            super.matchAndFetchModifiers(filterData[idata+1], env);
+            super.matchAndFetchModifiers($filterData[idata+1], env);
         }
     }
 
     static create(fid, ibucket, itest) {
         const idata = filterDataAllocLen(3);
-        filterData[idata+0] = fid;
-        filterData[idata+1] = ibucket;
-        filterData[idata+2] = itest;
+        $filterData[idata+0] = fid;
+        $filterData[idata+1] = ibucket;
+        $filterData[idata+2] = itest;
         return idata;
     }
 
     static logData(idata, details) {
-        filterLogData(filterData[idata+1], details);
+        filterLogData($filterData[idata+1], details);
     }
 }
 
@@ -2982,7 +2963,7 @@ registerFilterClass(FilterBucketIf);
 
 class FilterBucketIfOriginHits extends FilterBucketIf {
     static preTest(idata) {
-        return filterMatch(filterData[idata+2]);
+        return filterMatch($filterData[idata+2]);
     }
 
     static canCoalesce(iunit) {
@@ -3023,7 +3004,7 @@ registerFilterClass(FilterBucketIfOriginHits);
 
 class FilterBucketIfRegexHits extends FilterBucketIf {
     static preTest(idata) {
-        return filterRefs[filterData[idata+2]].test($requestURLRaw);
+        return $filterRefs[$filterData[idata+2]].test($requestURLRaw);
     }
 
     static canCoalesce(iunit) {
@@ -3051,7 +3032,7 @@ class FilterBucketIfRegexHits extends FilterBucketIf {
     }
 
     static dumpInfo(idata) {
-        return filterRefs[filterData[idata+2]].source;
+        return $filterRefs[$filterData[idata+2]].source;
     }
 }
 
@@ -3061,7 +3042,7 @@ registerFilterClass(FilterBucketIfRegexHits);
 
 class FilterStrictParty {
     static match(idata) {
-        return ($requestHostname === $docHostname) === (filterData[idata+1] === 0);
+        return ($requestHostname === $docHostname) === ($filterData[idata+1] === 0);
     }
 
     static compile(details) {
@@ -3089,7 +3070,7 @@ class FilterStrictParty {
 
     static logData(idata, details) {
         details.options.push(
-            filterData[idata+1] === 0 ? 'strict1p' : 'strict3p'
+            $filterData[idata+1] === 0 ? 'strict1p' : 'strict3p'
         );
     }
 }
@@ -3100,7 +3081,7 @@ registerFilterClass(FilterStrictParty);
 
 class FilterOnHeaders {
     static match(idata) {
-        const refs = filterRefs[filterData[idata+1]];
+        const refs = $filterRefs[$filterData[idata+1]];
         if ( refs.$parsed === null ) {
             refs.$parsed = sfp.parseHeaderValue(refs.headerOpt);
         }
@@ -3165,8 +3146,8 @@ class FilterOnHeaders {
 
     static logData(fid, idata, details) {
         const fc = filterClasses[fid];
-        const irefs = filterData[idata+1];
-        const headerOpt = filterRefs[irefs].headerOpt;
+        const irefs = $filterData[idata+1];
+        const headerOpt = $filterRefs[irefs].headerOpt;
         let opt = `${fc.headerRealm}header`;
         if ( headerOpt !== '' ) {
             opt += `=${LogData.requote(headerOpt)}`;
@@ -3222,7 +3203,7 @@ class FilterIPAddress {
     static match(idata) {
         const ipaddr = $requestAddress;
         if ( ipaddr === '' ) { return false; }
-        const details = filterRefs[filterData[idata+1]];
+        const details = $filterRefs[$filterData[idata+1]];
         switch ( details.$type || this.TYPE_UNKNOWN ) {
         case this.TYPE_LAN:
             return this.isLAN(ipaddr);
@@ -3304,8 +3285,8 @@ class FilterIPAddress {
     }
 
     static logData(idata, details) {
-        const irefs = filterData[idata+1];
-        details.options.push(`ipaddress=${LogData.requote(filterRefs[irefs].pattern)}`);
+        const irefs = $filterData[idata+1];
+        details.options.push(`ipaddress=${LogData.requote($filterRefs[irefs].pattern)}`);
     }
 }
 
@@ -3327,7 +3308,7 @@ class FilterMessage {
 
     static fromCompiled(args) {
         const msg = args[1];
-        return filterDataAlloc(args[0], bidiTrie.storeString(msg), msg.length);
+        return filterDataAlloc(args[0], $bidiTrie.storeString(msg), msg.length);
     }
 
     static keyFromArgs(args) {
@@ -3336,7 +3317,7 @@ class FilterMessage {
 
     static logData(idata, details) {
         const reason = decodeURIComponent(
-            bidiTrie.extractString(filterData[idata+1], filterData[idata+2])
+            $bidiTrie.extractString($filterData[idata+1], $filterData[idata+2])
         );
         details.reason = reason;
         details.options.push(`reason=${reason}`);
@@ -3347,6 +3328,34 @@ registerFilterClass(FilterMessage);
 
 /******************************************************************************/
 /******************************************************************************/
+
+class PatternTokenizer {
+    // http://www.cse.yorku.ca/~oz/hash.html#djb2
+    static hashFromToken(s) {
+        const l = s.length;
+        if ( l === 0 ) { return EMPTY_TOKEN_HASH; }
+        const vtc = this.validTokenChars;
+        let th = vtc[s.charCodeAt(0)];
+        for ( let i = 1; i !== 7 /* MAX_TOKEN_LENGTH */ && i !== l; i++ ) {
+            th = (th << 5) + th ^ vtc[s.charCodeAt(i)];
+        }
+        return th & 0xFFFFFFF;
+    }
+
+    static tokenFromHash(th) {
+        if ( th === 0 ) { return ''; }
+        return th.toString(16);
+    }
+
+    static validTokenChars = (( ) => {
+        const chars = '0123456789%abcdefghijklmnopqrstuvwxyz';
+        const tokenChars = new Uint8Array(128);
+        for ( let i = 0, n = chars.length; i < n; i++ ) {
+            tokenChars[chars.charCodeAt(i)] = i + 1;
+        }
+        return tokenChars;
+    })();
+}
 
 // https://github.com/gorhill/uBlock/issues/2630
 // Slice input URL into a list of safe-integer token values, instead of a list
@@ -3362,34 +3371,23 @@ registerFilterClass(FilterMessage);
 // http://www.cse.yorku.ca/~oz/hash.html#djb2
 //   Use above algorithm to generate token hash.
 
-const urlTokenizer = new (class {
+class URLTokenizer {
     constructor() {
-        this._chars = '0123456789%abcdefghijklmnopqrstuvwxyz';
-        this._validTokenChars = new Uint8Array(128);
-        for ( let i = 0, n = this._chars.length; i < n; i++ ) {
-            this._validTokenChars[this._chars.charCodeAt(i)] = i + 1;
-        }
-
-        this._urlIn = '';
-        this._urlOut = '';
-        this._tokenized = false;
-        this._hasQuery = 0;
         // https://www.reddit.com/r/uBlockOrigin/comments/dzw57l/
         //   Remember: 1 token needs two slots
-        this._tokens = new Uint32Array(bidiTrie.haystack.length + 16);
-
+        this.#tokens = new Uint32Array(BidiTrieContainer.HAYSTACK_SIZE + 16);
         this.knownTokens = new Uint8Array(65536);
         this.resetKnownTokens();
     }
 
     setURL(url) {
-        if ( url !== this._urlIn ) {
-            this._urlIn = url;
-            this._urlOut = url.toLowerCase();
-            this._hasQuery = 0;
-            this._tokenized = false;
+        if ( url !== this.#urlIn ) {
+            this.#urlIn = url;
+            this.#urlOut = url.toLowerCase();
+            this.#hasQuery = 0;
+            this.#tokenized = false;
         }
-        return this._urlOut;
+        return this.#urlOut;
     }
 
     resetKnownTokens() {
@@ -3407,51 +3405,33 @@ const urlTokenizer = new (class {
 
     // Tokenize on demand.
     getTokens() {
-        if ( this._tokenized ) { return this._tokens; }
-        let i = this._tokenize();
-        this._tokens[i+0] = ANY_TOKEN_HASH;
-        this._tokens[i+1] = 0;
+        if ( this.#tokenized ) { return this.#tokens; }
+        let i = this.#tokenize();
+        this.#tokens[i+0] = ANY_TOKEN_HASH;
+        this.#tokens[i+1] = 0;
         i += 2;
-        if ( this._urlOut.startsWith('https://') ) {
-            this._tokens[i+0] = ANY_HTTPS_TOKEN_HASH;
-            this._tokens[i+1] = 0;
+        if ( this.#urlOut.startsWith('https://') ) {
+            this.#tokens[i+0] = ANY_HTTPS_TOKEN_HASH;
+            this.#tokens[i+1] = 0;
             i += 2;
-        } else if ( this._urlOut.startsWith('http://') ) {
-            this._tokens[i+0] = ANY_HTTP_TOKEN_HASH;
-            this._tokens[i+1] = 0;
+        } else if ( this.#urlOut.startsWith('http://') ) {
+            this.#tokens[i+0] = ANY_HTTP_TOKEN_HASH;
+            this.#tokens[i+1] = 0;
             i += 2;
         }
-        this._tokens[i+0] = NO_TOKEN_HASH;
-        this._tokens[i+1] = 0;
-        this._tokens[i+2] = INVALID_TOKEN_HASH;
-        this._tokenized = true;
-        return this._tokens;
+        this.#tokens[i+0] = NO_TOKEN_HASH;
+        this.#tokens[i+1] = 0;
+        this.#tokens[i+2] = INVALID_TOKEN_HASH;
+        this.#tokenized = true;
+        return this.#tokens;
     }
 
     hasQuery() {
-        if ( this._hasQuery === 0 ) {
-            const i = this._urlOut.indexOf('?');
-            this._hasQuery = i !== -1 ? i + 1 : -1;
+        if ( this.#hasQuery === 0 ) {
+            const i = this.#urlOut.indexOf('?');
+            this.#hasQuery = i !== -1 ? i + 1 : -1;
         }
-        return this._hasQuery > 0;
-    }
-
-    // http://www.cse.yorku.ca/~oz/hash.html#djb2
-
-    tokenHashFromString(s) {
-        const l = s.length;
-        if ( l === 0 ) { return EMPTY_TOKEN_HASH; }
-        const vtc = this._validTokenChars;
-        let th = vtc[s.charCodeAt(0)];
-        for ( let i = 1; i !== 7 /* MAX_TOKEN_LENGTH */ && i !== l; i++ ) {
-            th = (th << 5) + th ^ vtc[s.charCodeAt(i)];
-        }
-        return th & 0xFFFFFFF;
-    }
-
-    stringFromTokenHash(th) {
-        if ( th === 0 ) { return ''; }
-        return th.toString(16);
+        return this.#hasQuery > 0;
     }
 
     toSelfie() {
@@ -3465,17 +3445,17 @@ const urlTokenizer = new (class {
     // https://github.com/chrisaljoudi/uBlock/issues/1118
     // We limit to a maximum number of tokens.
 
-    _tokenize() {
-        const tokens = this._tokens;
-        const url = this._urlOut;
-        const l = bidiTrie.setHaystackLen(url.length);
+    #tokenize() {
+        const tokens = this.#tokens;
+        const url = this.#urlOut;
+        const l = $bidiTrie.setHaystackLen(url.length);
         if ( l === 0 ) { return 0; }
         let j = 0;
         let hasq = -1;
         mainLoop: {
             const knownTokens = this.knownTokens;
-            const vtc = this._validTokenChars;
-            const charCodes = bidiTrie.haystack;
+            const vtc = PatternTokenizer.validTokenChars;
+            const charCodes = $bidiTrie.haystack;
             let i = 0, n = 0, ti = 0, th = 0;
             for (;;) {
                 for (;;) {
@@ -3509,18 +3489,24 @@ const urlTokenizer = new (class {
                 }
             }
         }
-        this._hasQuery = hasq;
+        this.#hasQuery = hasq;
         return j;
     }
-})();
+
+    #urlIn = '';
+    #urlOut = '';
+    #tokenized = false;
+    #hasQuery = 0;
+    #tokens;
+}
 
 /******************************************************************************/
 /******************************************************************************/
 
-class FilterCompiler {
-    constructor(other = undefined) {
-        if ( other !== undefined ) {
-            return Object.assign(this, other);
+export class FilterCompiler {
+    constructor(details = {}) {
+        if ( details instanceof FilterCompiler ) {
+            return Object.assign(this, details);
         }
         this.reTokens = /[%0-9A-Za-z]+/g;
         this.optionValues = new Map();
@@ -4121,7 +4107,7 @@ class FilterCompiler {
         }
         if ( bestMatch !== null ) {
             this.token = bestMatch[0];
-            this.tokenHash = urlTokenizer.tokenHashFromString(this.token);
+            this.tokenHash = PatternTokenizer.hashFromToken(this.token);
             this.tokenBeg = bestMatch.index;
         }
     }
@@ -4164,7 +4150,7 @@ class FilterCompiler {
         }
         if ( bestToken !== undefined ) {
             this.token = bestToken.toLowerCase();
-            this.tokenHash = urlTokenizer.tokenHashFromString(this.token);
+            this.tokenHash = PatternTokenizer.hashFromToken(this.token);
         }
     }
 
@@ -4455,6 +4441,10 @@ class FilterCompiler {
             typeBits >>>= 1;
         } while ( typeBits !== 0 );
     }
+
+    FILTER_OK = 0;
+    FILTER_INVALID     = 1;
+    FILTER_UNSUPPORTED = 2;
 }
 
 // These are to quickly test whether a filter is composite
@@ -4471,174 +4461,1107 @@ const METHOD_BIT       = 0b0_0010_0000_0000;
 const IPADDRESS_BIT    = 0b0_0100_0000_0000;
 const MESSAGE_BIT      = 0b0_1000_0000_0000;
 
-FilterCompiler.prototype.FILTER_OK          = 0;
-FilterCompiler.prototype.FILTER_INVALID     = 1;
-FilterCompiler.prototype.FILTER_UNSUPPORTED = 2;
-
 /******************************************************************************/
 /******************************************************************************/
 
-const StaticNetFilteringEngine = function() {
-    this.compilerVersion = '10';
-    this.selfieVersion = '10';
-
-    this.MAX_TOKEN_LENGTH = MAX_TOKEN_LENGTH;
-    this.optimizeTaskId = undefined;
-    // As long as CategoryCount is reasonably low, we will use an array to
-    // store buckets using category bits as index. If ever CategoryCount
-    // becomes too large, we can just go back to using a Map.
-    this.bitsToBucket = new Map();
-    this.goodFilters = new Set();
-    this.badFilters = new Set();
-    this.unitsToOptimize = [];
-    this.reset();
-};
-
-/******************************************************************************/
-
-StaticNetFilteringEngine.prototype.prime = function() {
-    origHNTrieContainer.reset(
-        keyvalStore.getItem('SNFE.origHNTrieContainer.trieDetails')
-    );
-    destHNTrieContainer.reset(
-        keyvalStore.getItem('SNFE.destHNTrieContainer.trieDetails')
-    );
-};
-
-/******************************************************************************/
-
-StaticNetFilteringEngine.prototype.reset = function() {
-    this.processedFilterCount = 0;
-    this.acceptedCount = 0;
-    this.discardedCount = 0;
-    this.goodFilters.clear();
-    this.badFilters.clear();
-    this.unitsToOptimize.length = 0;
-    this.bitsToBucket.clear();
-
-    urlTokenizer.resetKnownTokens();
-
-    filterDataReset();
-    filterRefsReset();
-    origHNTrieContainer.reset();
-    destHNTrieContainer.reset();
-    bidiTrie.reset();
-    filterArgsToUnit.clear();
-
-    // Cancel potentially pending optimization run.
-    if ( this.optimizeTaskId !== undefined ) {
-        dropTask(this.optimizeTaskId);
+export class StaticNetFilteringEngine {
+    constructor() {
+        this.compilerVersion = '10';
+        this.selfieVersion = '10';
+        this.MAX_TOKEN_LENGTH = MAX_TOKEN_LENGTH;
         this.optimizeTaskId = undefined;
+        // As long as CategoryCount is reasonably low, we will use an array to
+        // store buckets using category bits as index. If ever CategoryCount
+        // becomes too large, we can just go back to using a Map.
+        this.bitsToBucket = new Map();
+        this.goodFilters = new Set();
+        this.badFilters = new Set();
+        this.unitsToOptimize = [];
+        this.urlTokenizer = new URLTokenizer();
+        this.destHNTrieContainer = new HNTrieContainer();
+        this.origHNTrieContainer = new HNTrieContainer();
+        this.bidiTrie = new BidiTrieContainer(bidiTrieMatchExtra);
+        this.filterData = new Int32Array(FILTER_DATA_PAGE_SIZE * 5);
+        this.filterDataWritePtr = 2;
+        this.filterRefs = [ null ];
+        this.filterArgsToUnit = new Map();
+        this.reset();
     }
 
-    this.notReady = false;
+    async init() {
+        await Promise.all([
+            this.destHNTrieContainer.init(),
+            this.origHNTrieContainer.init(),
+            this.bidiTrie.init(),
+        ]);
+    }
 
-    // Runtime registers
-    this.$catBits = 0;
-    this.$tokenHash = 0;
-    this.$filterUnit = 0;
-};
+    reset() {
+        this.processedFilterCount = 0;
+        this.acceptedCount = 0;
+        this.discardedCount = 0;
+        this.goodFilters.clear();
+        this.badFilters.clear();
+        this.unitsToOptimize.length = 0;
+        this.bitsToBucket.clear();
+        this.urlTokenizer.resetKnownTokens();
+        this.origHNTrieContainer.reset();
+        this.destHNTrieContainer.reset();
+        this.bidiTrie.reset();
+        this.filterDataWritePtr = 2;
+        this.filterRefs.length = 1;
+        this.filterArgsToUnit.clear();
 
-/******************************************************************************/
+        // Cancel potentially pending optimization run.
+        if ( this.optimizeTaskId !== undefined ) {
+            dropTask(this.optimizeTaskId);
+            this.optimizeTaskId = undefined;
+        }
+    }
 
-StaticNetFilteringEngine.prototype.freeze = function() {
-    const unserialize = CompiledListReader.unserialize;
+    freeze() {
+        /* IMPORTANT */ initEngineRegisters(this);
+        const unserialize = CompiledListReader.unserialize;
 
-    for ( const line of this.goodFilters ) {
-        if ( this.badFilters.has(line) ) {
-            this.discardedCount += 1;
-            continue;
+        for ( const line of this.goodFilters ) {
+            if ( this.badFilters.has(line) ) {
+                this.discardedCount += 1;
+                continue;
+            }
+
+            const args = unserialize(line);
+
+            const bits = args[0];
+            const bucket = this.bitsToBucket.get(bits) || (new Map());
+            if ( bucket.size === 0 ) {
+                this.bitsToBucket.set(bits, bucket);
+            }
+
+            const tokenHash = args[1];
+            const fdata = args[2];
+
+            let iunit = bucket.get(tokenHash) || 0;
+
+            if ( tokenHash === DOT_TOKEN_HASH ) {
+                if ( iunit === 0 ) {
+                    iunit = FilterHostnameDict.create();
+                    bucket.set(DOT_TOKEN_HASH, iunit);
+                    this.unitsToOptimize.push({ bits, tokenHash });
+                }
+                FilterHostnameDict.add(iunit, fdata);
+                continue;
+            }
+
+            if ( tokenHash === ANY_TOKEN_HASH ) {
+                if ( iunit === 0 ) {
+                    iunit = FilterJustOrigin.create();
+                    bucket.set(ANY_TOKEN_HASH, iunit);
+                }
+                FilterJustOrigin.add(iunit, fdata);
+                continue;
+            }
+
+            if ( tokenHash === ANY_HTTPS_TOKEN_HASH ) {
+                if ( iunit === 0 ) {
+                    iunit = FilterHTTPSJustOrigin.create();
+                    bucket.set(ANY_HTTPS_TOKEN_HASH, iunit);
+                }
+                FilterHTTPSJustOrigin.add(iunit, fdata);
+                continue;
+            }
+
+            if ( tokenHash === ANY_HTTP_TOKEN_HASH ) {
+                if ( iunit === 0 ) {
+                    iunit = FilterHTTPJustOrigin.create();
+                    bucket.set(ANY_HTTP_TOKEN_HASH, iunit);
+                }
+                FilterHTTPJustOrigin.add(iunit, fdata);
+                continue;
+            }
+
+            this.urlTokenizer.addKnownToken(tokenHash);
+
+            this.addFilterUnit(bits, tokenHash, filterFromCompiled(fdata));
+
+            // Add block-important filters to the block realm, so as to avoid
+            // to unconditionally match against the block-important realm for
+            // every network request. Block-important filters are quite rare so
+            // the block-important realm should be checked when and only when
+            // there is a matched exception filter, which important filters are
+            // meant to override.
+            if ( (bits & BLOCKALLOW_REALM) === BLOCKIMPORTANT_REALM ) {
+                this.addFilterUnit(
+                    bits & ~IMPORTANT_REALM,
+                    tokenHash,
+                    filterFromCompiled(fdata)
+                );
+            }
         }
 
-        const args = unserialize(line);
+        this.badFilters.clear();
+        this.goodFilters.clear();
+        this.filterArgsToUnit.clear();
 
-        const bits = args[0];
+        // Optimizing is not critical for the static network filtering engine to
+        // work properly, so defer this until later to allow for reduced delay to
+        // readiness when no valid selfie is available.
+        if ( this.optimizeTaskId !== undefined ) { return; }
+
+        this.optimizeTaskId = queueTask(( ) => {
+            this.optimizeTaskId = undefined;
+            this.optimize(30);
+        }, 2000);
+    }
+
+    addFilterUnit(bits, tokenHash, inewunit) {
         const bucket = this.bitsToBucket.get(bits) || (new Map());
         if ( bucket.size === 0 ) {
             this.bitsToBucket.set(bits, bucket);
         }
+        const istoredunit = bucket.get(tokenHash) || 0;
+        if ( istoredunit === 0 ) {
+            bucket.set(tokenHash, inewunit);
+            return;
+        }
+        if ( this.filterData[istoredunit+0] === FilterBucket.fid ) {
+            FilterBucket.unshift(istoredunit, inewunit);
+            return;
+        }
+        const ibucketunit = FilterBucket.create();
+        FilterBucket.unshift(ibucketunit, istoredunit);
+        FilterBucket.unshift(ibucketunit, inewunit);
+        bucket.set(tokenHash, ibucketunit);
+        this.unitsToOptimize.push({ bits, tokenHash });
+    }
 
-        const tokenHash = args[1];
-        const fdata = args[2];
-
-        let iunit = bucket.get(tokenHash) || 0;
-
-        if ( tokenHash === DOT_TOKEN_HASH ) {
-            if ( iunit === 0 ) {
-                iunit = FilterHostnameDict.create();
-                bucket.set(DOT_TOKEN_HASH, iunit);
-                this.unitsToOptimize.push({ bits, tokenHash });
-            }
-            FilterHostnameDict.add(iunit, fdata);
-            continue;
+    optimize(throttle = 0) {
+        /* IMPORTANT */ initEngineRegisters(this);
+        if ( this.optimizeTaskId !== undefined ) {
+            dropTask(this.optimizeTaskId);
+            this.optimizeTaskId = undefined;
         }
 
-        if ( tokenHash === ANY_TOKEN_HASH ) {
-            if ( iunit === 0 ) {
-                iunit = FilterJustOrigin.create();
-                bucket.set(ANY_TOKEN_HASH, iunit);
+        const later = throttle => {
+            this.optimizeTaskId = queueTask(( ) => {
+                this.optimizeTaskId = undefined;
+                this.optimize(throttle);
+            }, 1000);
+        };
+
+        const t0 = Date.now();
+        while ( this.unitsToOptimize.length !== 0 ) {
+            const { bits, tokenHash } = this.unitsToOptimize.pop();
+            const bucket = this.bitsToBucket.get(bits);
+            const iunit = bucket.get(tokenHash);
+            const fc = filterGetClass(iunit);
+            switch ( fc ) {
+            case FilterHostnameDict:
+                FilterHostnameDict.optimize(iunit);
+                break;
+            case FilterBucket: {
+                const optimizeBits =
+                    (tokenHash === NO_TOKEN_HASH) || (bits & MODIFY_REALMS) !== 0
+                        ? 0b10
+                        : 0b01;
+                const inewunit = FilterBucket.optimize(iunit, optimizeBits);
+                if ( inewunit !== 0 ) {
+                    bucket.set(tokenHash, inewunit);
+                }
+                break;
             }
-            FilterJustOrigin.add(iunit, fdata);
-            continue;
+            default:
+                break;
+            }
+            if ( throttle > 0 && (Date.now() - t0) > 40 ) {
+                return later(throttle - 1);
+            }
         }
 
-        if ( tokenHash === ANY_HTTPS_TOKEN_HASH ) {
-            if ( iunit === 0 ) {
-                iunit = FilterHTTPSJustOrigin.create();
-                bucket.set(ANY_HTTPS_TOKEN_HASH, iunit);
+        this.filterArgsToUnit.clear();
+
+        // Here we do not optimize origHNTrieContainer because many
+        // origin-related tries are instantiated on demand.
+        this.destHNTrieContainer.optimize();
+    }
+
+    toSelfie() {
+        this.optimize(0);
+        this.bidiTrie.optimize();
+        this.origHNTrieContainer.optimize();
+        return {
+            version: this.selfieVersion,
+            processedFilterCount: this.processedFilterCount,
+            acceptedCount: this.acceptedCount,
+            discardedCount: this.discardedCount,
+            bitsToBucket: this.bitsToBucket,
+            urlTokenizer: this.urlTokenizer.toSelfie(),
+            destHNTrieContainer: this.destHNTrieContainer.toSelfie(),
+            origHNTrieContainer: this.origHNTrieContainer.toSelfie(),
+            bidiTrie: this.bidiTrie.toSelfie(),
+            filterData: this.filterData.subarray(0, this.filterDataWritePtr),
+            filterRefs: this.filterRefs.slice(),
+        };
+    }
+
+    serialize() {
+        return this.toSelfie();
+    }
+
+    fromSelfie(selfie) {
+        if ( typeof selfie !== 'object' || selfie === null ) { return; }
+        if ( selfie.version !== this.selfieVersion ) { return false; }
+
+        this.reset();
+
+        if ( selfie.filterData instanceof Int32Array === false ) { return false; }
+        if ( Array.isArray(selfie.filterRefs) === false ) { return false; }
+        /* IMPORTANT */ initEngineRegisters(this);
+        const results = [
+            this.destHNTrieContainer.fromSelfie(selfie.destHNTrieContainer),
+            this.origHNTrieContainer.fromSelfie(selfie.origHNTrieContainer),
+            this.bidiTrie.fromSelfie(selfie.bidiTrie),
+        ];
+        if ( results.slice(1).every(v => v === true) === false ) { return false; }
+        this.filterData = $filterData = selfie.filterData;
+        this.filterDataWritePtr = selfie.filterData.length;
+        copyArrayContent(selfie.filterRefs, this.filterRefs);
+        this.processedFilterCount = selfie.processedFilterCount;
+        this.acceptedCount = selfie.acceptedCount;
+        this.discardedCount = selfie.discardedCount;
+        this.bitsToBucket = selfie.bitsToBucket;
+        this.urlTokenizer.fromSelfie(selfie.urlTokenizer);
+        return true;
+    }
+
+    unserialize(selfie) {
+        return this.fromSelfie(selfie);
+    }
+
+    fromCompiled(reader) {
+        reader.select('NETWORK_FILTERS:GOOD');
+        while ( reader.next() ) {
+            this.acceptedCount += 1;
+            if ( this.goodFilters.has(reader.line) ) {
+                this.discardedCount += 1;
+            } else {
+                this.goodFilters.add(reader.line);
             }
-            FilterHTTPSJustOrigin.add(iunit, fdata);
-            continue;
         }
 
-        if ( tokenHash === ANY_HTTP_TOKEN_HASH ) {
-            if ( iunit === 0 ) {
-                iunit = FilterHTTPJustOrigin.create();
-                bucket.set(ANY_HTTP_TOKEN_HASH, iunit);
-            }
-            FilterHTTPJustOrigin.add(iunit, fdata);
-            continue;
-        }
-
-        urlTokenizer.addKnownToken(tokenHash);
-
-        this.addFilterUnit(bits, tokenHash, filterFromCompiled(fdata));
-
-        // Add block-important filters to the block realm, so as to avoid
-        // to unconditionally match against the block-important realm for
-        // every network request. Block-important filters are quite rare so
-        // the block-important realm should be checked when and only when
-        // there is a matched exception filter, which important filters are
-        // meant to override.
-        if ( (bits & BLOCKALLOW_REALM) === BLOCKIMPORTANT_REALM ) {
-            this.addFilterUnit(
-                bits & ~IMPORTANT_REALM,
-                tokenHash,
-                filterFromCompiled(fdata)
-            );
+        reader.select('NETWORK_FILTERS:BAD');
+        while ( reader.next() ) {
+            this.badFilters.add(reader.line);
         }
     }
 
-    this.badFilters.clear();
-    this.goodFilters.clear();
-    filterArgsToUnit.clear();
+    matchAndFetchModifiers(fctxt, modifierName) {
+        /* IMPORTANT */ initEngineRegisters(this);
 
-    this.notReady = false;
+        const typeBits = typeNameToTypeValue[fctxt.type] || otherTypeBitValue;
 
-    // Optimizing is not critical for the static network filtering engine to
-    // work properly, so defer this until later to allow for reduced delay to
-    // readiness when no valid selfie is available.
-    if ( this.optimizeTaskId !== undefined ) { return; }
+        initMatchRegisters(fctxt, typeBits);
 
-    this.optimizeTaskId = queueTask(( ) => {
-        this.optimizeTaskId = undefined;
-        this.optimize(30);
-    }, 2000);
-};
+        const modifierType = modifierTypeFromName.get(modifierName);
+        const modifierBits = modifierBitsFromType.get(modifierType);
+
+        const partyBits = fctxt.is3rdPartyToDoc() ? THIRDPARTY_REALM : FIRSTPARTY_REALM;
+
+        const catBits00 = modifierBits;
+        const catBits01 = modifierBits | typeBits;
+        const catBits10 = modifierBits | partyBits;
+        const catBits11 = modifierBits | typeBits | partyBits;
+
+        const bucket00 = this.bitsToBucket.get(catBits00);
+        const bucket01 = typeBits !== 0
+            ? this.bitsToBucket.get(catBits01)
+            : undefined;
+        const bucket10 = partyBits !== 0
+            ? this.bitsToBucket.get(catBits10)
+            : undefined;
+        const bucket11 = typeBits !== 0 && partyBits !== 0
+            ? this.bitsToBucket.get(catBits11)
+            : undefined;
+
+        if (
+            bucket00 === undefined && bucket01 === undefined &&
+            bucket10 === undefined && bucket11 === undefined
+        ) {
+            return;
+        }
+
+        const results = [];
+        const env = {
+            type: modifierType || 0,
+            bits: 0,
+            th: 0,
+            iunit: 0,
+            results,
+        };
+
+        const tokenHashes = this.urlTokenizer.getTokens();
+        let i = 0;
+        let th = 0, iunit = 0;
+        for (;;) {
+            th = tokenHashes[i];
+            if ( th === INVALID_TOKEN_HASH ) { break; }
+            env.th = th;
+            $tokenBeg = tokenHashes[i+1];
+            if (
+                (bucket00 !== undefined) &&
+                (iunit = bucket00.get(th) || 0) !== 0
+            ) {
+                env.bits = catBits00; env.iunit = iunit;
+                filterMatchAndFetchModifiers(iunit, env);
+            }
+            if (
+                (bucket01 !== undefined) &&
+                (iunit = bucket01.get(th) || 0) !== 0
+            ) {
+                env.bits = catBits01; env.iunit = iunit;
+                filterMatchAndFetchModifiers(iunit, env);
+            }
+            if (
+                (bucket10 !== undefined) &&
+                (iunit = bucket10.get(th) || 0) !== 0
+            ) {
+                env.bits = catBits10; env.iunit = iunit;
+                filterMatchAndFetchModifiers(iunit, env);
+            }
+            if (
+                (bucket11 !== undefined) &&
+                (iunit = bucket11.get(th) || 0) !== 0
+            ) {
+                env.bits = catBits11; env.iunit = iunit;
+                filterMatchAndFetchModifiers(iunit, env);
+            }
+            i += 2;
+        }
+
+        if ( results.length === 0 ) { return; }
+
+        // One single result is expected to be a common occurrence, and in such
+        // case there is no need to process exception vs. block, block important
+        // occurrences.
+        if ( results.length === 1 ) {
+            const result = results[0];
+            if ( (result.bits & ALLOW_REALM) !== 0 ) { return; }
+            return [ result ];
+        }
+
+        const toAddImportant = new Map();
+        const toAdd = new Map();
+        const toRemove = new Map();
+
+        for ( const result of results ) {
+            const actionBits = result.bits & BLOCKALLOW_REALM;
+            const modifyValue = result.value;
+            if ( actionBits === BLOCKIMPORTANT_REALM ) {
+                toAddImportant.set(modifyValue, result);
+            } else if ( actionBits === BLOCK_REALM ) {
+                toAdd.set(modifyValue, result);
+            } else {
+                toRemove.set(modifyValue, result);
+            }
+        }
+        if ( toAddImportant.size === 0 && toAdd.size === 0 ) { return; }
+
+        // Remove entries overridden by important block filters.
+        if ( toAddImportant.size !== 0 ) {
+            for ( const key of toAddImportant.keys() ) {
+                toAdd.delete(key);
+                toRemove.delete(key);
+            }
+        }
+
+        // Exception filters
+        //
+        // Remove excepted block filters and unused exception filters.
+        //
+        // Special case, except-all:
+        // - Except-all applies only if there is at least one normal block filters.
+        // - Except-all does not apply to important block filters.
+        if ( toRemove.size !== 0 ) {
+            if ( toRemove.has('') === false ) {
+                for ( const key of toRemove.keys() ) {
+                    if ( toAdd.has(key) ) {
+                        toAdd.delete(key);
+                    } else {
+                        toRemove.delete(key);
+                    }
+                }
+            } else if ( toAdd.size !== 0 ) {
+                toAdd.clear();
+                if ( toRemove.size !== 1 ) {
+                    const entry = toRemove.get('');
+                    toRemove.clear();
+                    toRemove.set('', entry);
+                }
+            } else {
+                toRemove.clear();
+            }
+        }
+
+        if (
+            toAdd.size === 0 &&
+            toAddImportant.size === 0 &&
+            toRemove.size === 0
+        ) {
+            return;
+        }
+
+        const out = Array.from(toAdd.values());
+        if ( toAddImportant.size !== 0 ) {
+            out.push(...toAddImportant.values());
+        }
+        if ( toRemove.size !== 0 ) {
+            out.push(...toRemove.values());
+        }
+        return out;
+    }
+
+    realmMatchString(realmBits, typeBits, partyBits) {
+        const exactType = typeBits & 0x80000000;
+        typeBits &= 0x7FFFFFFF;
+
+        const catBits00 = realmBits;
+        const catBits01 = realmBits | typeBits;
+        const catBits10 = realmBits | partyBits;
+        const catBits11 = realmBits | typeBits | partyBits;
+
+        const bucket00 = exactType === 0
+            ? this.bitsToBucket.get(catBits00)
+            : undefined;
+        const bucket01 = exactType !== 0 || typeBits !== 0
+            ? this.bitsToBucket.get(catBits01)
+            : undefined;
+        const bucket10 = exactType === 0 && partyBits !== 0
+            ? this.bitsToBucket.get(catBits10)
+            : undefined;
+        const bucket11 = (exactType !== 0 || typeBits !== 0) && partyBits !== 0
+            ? this.bitsToBucket.get(catBits11)
+            : undefined;
+
+        if (
+            bucket00 === undefined && bucket01 === undefined &&
+            bucket10 === undefined && bucket11 === undefined
+        ) {
+            return false;
+        }
+
+        let catBits = 0, iunit = 0;
+
+        // Pure hostname-based filters
+        let tokenHash = DOT_TOKEN_HASH;
+        if (
+            (bucket00 !== undefined) &&
+            (iunit = bucket00.get(DOT_TOKEN_HASH) || 0) !== 0 &&
+            (filterMatch(iunit) === true)
+        ) {
+            catBits = catBits00;
+        } else if (
+            (bucket01 !== undefined) &&
+            (iunit = bucket01.get(DOT_TOKEN_HASH) || 0) !== 0 &&
+            (filterMatch(iunit) === true)
+        ) {
+            catBits = catBits01;
+        } else if (
+            (bucket10 !== undefined) &&
+            (iunit = bucket10.get(DOT_TOKEN_HASH) || 0) !== 0 &&
+            (filterMatch(iunit) === true)
+        ) {
+            catBits = catBits10;
+        } else if (
+            (bucket11 !== undefined) &&
+            (iunit = bucket11.get(DOT_TOKEN_HASH) || 0) !== 0 &&
+            (filterMatch(iunit) === true)
+        ) {
+            catBits = catBits11;
+        }
+        // Pattern-based filters
+        else {
+            const tokenHashes = this.urlTokenizer.getTokens();
+            let i = 0;
+            for (;;) {
+                tokenHash = tokenHashes[i];
+                if ( tokenHash === INVALID_TOKEN_HASH ) { return false; }
+                $tokenBeg = tokenHashes[i+1];
+                if (
+                    (bucket00 !== undefined) &&
+                    (iunit = bucket00.get(tokenHash) || 0) !== 0 &&
+                    (filterMatch(iunit) === true)
+                ) {
+                    catBits = catBits00;
+                    break;
+                }
+                if (
+                    (bucket01 !== undefined) &&
+                    (iunit = bucket01.get(tokenHash) || 0) !== 0 &&
+                    (filterMatch(iunit) === true)
+                ) {
+                    catBits = catBits01;
+                    break;
+                }
+                if (
+                    (bucket10 !== undefined) &&
+                    (iunit = bucket10.get(tokenHash) || 0) !== 0 &&
+                    (filterMatch(iunit) === true)
+                ) {
+                    catBits = catBits10;
+                    break;
+                }
+                if (
+                    (bucket11 !== undefined) &&
+                    (iunit = bucket11.get(tokenHash) || 0) !== 0 &&
+                    (filterMatch(iunit) === true)
+                ) {
+                    catBits = catBits11;
+                    break;
+                }
+                i += 2;
+            }
+        }
+
+        $catBits = catBits;
+        $tokenHash = tokenHash;
+        $filterUnit = iunit;
+        return true;
+    }
+
+    /**
+     * Matches a URL string using filtering context.
+     * @param {FilteringContext} fctxt - The filtering context
+     * @param {integer} [modifier=0] - A bit vector modifying the behavior of the
+     *   matching algorithm:
+     *   Bit 0: match exact type.
+     *   Bit 1: lookup allow realm regardless of whether there was a match in
+     *          block realm.
+     *
+     * @returns {integer} 0=no match, 1=block, 2=allow (exception)
+     */
+    matchRequest(fctxt, modifiers = 0) {
+        /* IMPORTANT */ initEngineRegisters(this);
+        let typeBits = typeNameToTypeValue[fctxt.type];
+        if ( modifiers === 0 ) {
+            if ( typeBits === undefined ) {
+                typeBits = otherTypeBitValue;
+            } else if ( typeBits === 0 || typeBits > otherTypeBitValue ) {
+                modifiers |= 0b0001;
+            }
+        }
+        if ( (modifiers & 0b0001) !== 0 ) {
+            if ( typeBits === undefined ) { return 0; }
+            typeBits |= 0x80000000;
+        }
+
+        const partyBits = fctxt.is3rdPartyToDoc() ? THIRDPARTY_REALM : FIRSTPARTY_REALM;
+
+        initMatchRegisters(fctxt, typeBits);
+
+        // Evaluate block realm before allow realm, and allow realm before
+        // block-important realm, i.e. by order of likelihood of a match.
+        const r = this.realmMatchString(BLOCK_REALM, typeBits, partyBits);
+        if ( r || (modifiers & 0b0010) !== 0 ) {
+            if ( $isBlockImportant ) { return 1; }
+            if ( this.realmMatchString(ALLOW_REALM, typeBits, partyBits) ) {
+                if ( this.realmMatchString(BLOCKIMPORTANT_REALM, typeBits, partyBits) ) {
+                    return 1;
+                }
+                return 2;
+            }
+            if ( r ) { return 1; }
+        }
+        return 0;
+    }
+
+    matchHeaders(fctxt, ...headers) {
+        /* IMPORTANT */ initEngineRegisters(this);
+        const typeBits = typeNameToTypeValue[fctxt.type] || otherTypeBitValue;
+        const partyBits = fctxt.is3rdPartyToDoc() ? THIRDPARTY_REALM : FIRSTPARTY_REALM;
+
+        initMatchRegisters(fctxt, typeBits);
+
+        $httpHeaders.init(...headers);
+
+        let r = 0;
+        if ( this.realmMatchString(HEADERS_REALM | BLOCK_REALM, typeBits, partyBits) ) {
+            r = 1;
+        }
+        if ( r !== 0 && $isBlockImportant !== true ) {
+            if ( this.realmMatchString(HEADERS_REALM | ALLOW_REALM, typeBits, partyBits) ) {
+                r = 2;
+            } else if ( this.realmMatchString(ALLOW_REALM, typeBits, partyBits) ) {
+                r = 2;
+            }
+            if ( r === 2 ) {
+                if ( this.realmMatchString(HEADERS_REALM | BLOCKIMPORTANT_REALM, typeBits, partyBits) ) {
+                    r = 1;
+                }
+            }
+        }
+
+        $httpHeaders.reset();
+
+        return r;
+    }
+
+    redirectRequest(redirectEngine, fctxt) {
+        const directives = this.matchAndFetchModifiers(fctxt, 'redirect-rule');
+        // No directive is the most common occurrence.
+        if ( directives === undefined ) { return; }
+        const highest = directives.length - 1;
+        // More than a single directive means more work.
+        if ( highest !== 0 ) {
+            directives.sort((a, b) => compareRedirectRequests(redirectEngine, a, b));
+        }
+        // Redirect to highest-ranked directive
+        const directive = directives[highest];
+        if ( (directive.bits & ALLOW_REALM) !== 0 ) { return directives; }
+        const { token } = parseRedirectRequestValue(directive);
+        fctxt.redirectURL = redirectEngine.tokenToURL(fctxt, token);
+        if ( fctxt.redirectURL === undefined ) { return; }
+        return directives;
+    }
+
+    transformURL(fctxt, out = []) {
+        const directives = this.matchAndFetchModifiers(fctxt, 'uritransform');
+        if ( directives === undefined ) { return; }
+        const redirectURL = new URL(fctxt.url);
+        for ( const directive of directives ) {
+            if ( (directive.bits & ALLOW_REALM) !== 0 ) {
+                out.push(directive);
+                continue;
+            }
+            if ( directive.cache === null ) {
+                directive.cache = sfp.parseReplaceByRegexValue(directive.value);
+            }
+            const cache = directive.cache;
+            if ( cache === undefined ) { continue; }
+            let { re } = cache;
+            const before = redirectURL.href;
+            if ( re === undefined ) {
+                const logdata = directive.logData();
+                if ( logdata === undefined ) { continue; }
+                try { re = new RegExp(logdata.regex, cache.flags); }
+                catch { continue; }
+            }
+            if ( re.test(before) !== true ) { continue; }
+            const after = before.replace(re, cache.replacement);
+            try { void new URL(after); } catch { continue; }
+            if ( after === before ) { continue; }
+            redirectURL.href = after;
+            out.push(directive);
+            break;
+        }
+        if ( out.length === 0 ) { return; }
+        if ( redirectURL.href !== fctxt.url ) {
+            fctxt.redirectURL = redirectURL.href;
+        }
+        return out;
+    }
+
+    urlSkip(fctxt, blocked, out = []) {
+        if ( fctxt.redirectURL !== undefined ) { return; }
+        const directives = this.matchAndFetchModifiers(fctxt, 'urlskip');
+        if ( directives === undefined ) { return; }
+        for ( const directive of directives ) {
+            if ( (directive.bits & ALLOW_REALM) !== 0 ) {
+                out.push(directive);
+                continue;
+            }
+            const urlin = fctxt.url;
+            const value = directive.value;
+            const steps = value.includes(' ') && value.split(/ +/) || [ value ];
+            const urlout = urlSkip(urlin, blocked, steps, directive);
+            if ( urlout === undefined ) { continue; }
+            if ( urlout === urlin ) { continue; }
+            fctxt.redirectURL = urlout;
+            out.push(directive);
+            break;
+        }
+        if ( out.length === 0 ) { return; }
+        return out;
+    }
+
+    // https://github.com/uBlockOrigin/uBlock-issues/issues/1626
+    //   Do not redirect when the number of query parameters does not change.
+
+    filterQuery(fctxt, out = []) {
+        if ( fctxt.redirectURL !== undefined ) { return; }
+        const directives = this.matchAndFetchModifiers(fctxt, 'removeparam');
+        if ( directives === undefined ) { return; }
+        const url = fctxt.url;
+        const qpos = url.indexOf('?');
+        if ( qpos === -1 ) { return; }
+        let hpos = url.indexOf('#', qpos + 1);
+        if ( hpos === -1 ) { hpos = url.length; }
+        const params = [];
+        const query = url.slice(qpos + 1, hpos);
+        for ( let i = 0; i < query.length; ) {
+            let pos = query.indexOf('&', i);
+            if ( pos === -1 ) { pos = query.length; }
+            const kv = query.slice(i, pos);
+            i = pos + 1;
+            pos = kv.indexOf('=');
+            if ( pos !== -1 ) {
+                params.push(kv.slice(0, pos), kv.slice(pos + 1));
+            } else {
+                params.push(kv, '');
+            }
+        }
+        const beforeParamCount = params.length;
+        for ( const directive of directives ) {
+            if ( params.length === 0 ) { break; }
+            const isException = (directive.bits & ALLOW_REALM) !== 0;
+            if ( isException && directive.value === '' ) {
+                out.push(directive);
+                break;
+            }
+            const { all, bad, name, not, re } = parseQueryPruneValue(directive);
+            if ( bad ) { continue; }
+            if ( all ) {
+                if ( isException === false ) { params.length = 0; }
+                out.push(directive);
+                break;
+            }
+            let filtered = false;
+            let matched = false;
+            let i = params.length;
+            while ( i > 0 ) {
+                i -= 2;
+                if ( name !== undefined ) {
+                    matched = params[i] === name;
+                } else if ( re !== undefined ) {
+                    const key = params[i+0];
+                    const raw = params[i+1];
+                    let value = raw;
+                    try { value = decodeURIComponent(value); }
+                    catch { }
+                    matched = re.test(`${key}=${value}`);
+                }
+                if ( matched === not ) { continue; }
+                if ( isException === false ) {
+                    params.splice(i, 2);
+                }
+                filtered = true;
+            }
+            if ( filtered ) {
+                out.push(directive);
+            }
+        }
+        if ( out.length === 0 ) { return; }
+        if ( params.length !== beforeParamCount ) {
+            fctxt.redirectURL = url.slice(0, qpos);
+            if ( params.length !== 0 ) {
+                const queryParts = [];
+                for ( let i = 0; i < params.length; i += 2 ) {
+                    const key = params[i+0];
+                    const val = params[i+1];
+                    queryParts.push(val !== '' ? `${key}=${val}` : key);
+                }
+                fctxt.redirectURL += '?' + queryParts.join('&');
+            }
+            if ( hpos !== url.length ) {
+                fctxt.redirectURL += url.slice(hpos);
+            }
+        }
+        return out;
+    }
+
+    hasQuery(fctxt) {
+        this.urlTokenizer.setURL(fctxt.url);
+        return this.urlTokenizer.hasQuery();
+    }
+
+    toLogData() {
+        /* IMPORTANT */ initEngineRegisters(this);
+        if ( $filterUnit !== 0 ) {
+            return new LogData($catBits, $tokenHash, $filterUnit);
+        }
+    }
+
+    isBlockImportant() {
+        return $filterUnit !== 0 && $isBlockImportant;
+    }
+
+    getFilterCount() {
+        return this.acceptedCount - this.discardedCount;
+    }
+
+    async enableWASM(path) {
+        const fetcher = function(fname) {
+            return fetch(`${path}/${fname}.wasm`, { mode: 'same-origin' }).then(
+                WebAssembly.compileStreaming
+            ).catch(reason => {
+                console.error(`${reason}`);
+            });
+        };
+        const result = await Promise.all([
+            this.bidiTrie.enableWASM(fetcher),
+            this.origHNTrieContainer.enableWASM(fetcher),
+            this.destHNTrieContainer.enableWASM(fetcher),
+        ]).then(results => {
+            return results.every(a => a === true);
+        });
+        return result;
+    }
+
+    test(details) {
+        const { url, type, from, redirectEngine } = details;
+        if ( url === undefined ) { return; }
+        const fctxt = new FilteringContext();
+        fctxt.setURL(url);
+        fctxt.setType(type || '');
+        fctxt.setDocOriginFromURL(from || '');
+        const r = this.matchRequest(fctxt);
+        const out = [ `url: ${url}` ];
+        if ( type ) {
+            out.push(`type: ${type}`);
+        }
+        if ( from ) {
+            out.push(`context: ${from}`);
+        }
+        if ( r !== 0 ) {
+            const logdata = this.toLogData();
+            if ( r === 1 ) {
+                out.push(`blocked: ${logdata.raw}`);
+            } else if ( r === 2 ) {
+                out.push(`unblocked: ${logdata.raw}`);
+            }
+        } else {
+            out.push('not blocked');
+        }
+        if ( r !== 1 ) {
+            const entries = this.transformURL(fctxt);
+            if ( entries ) {
+                for ( const entry of entries ) {
+                    out.push(`modified: ${entry.logData().raw}`);
+                }
+            }
+            if ( fctxt.redirectURL !== undefined && this.hasQuery(fctxt) ) {
+                const entries = this.filterQuery(fctxt, 'removeparam');
+                if ( entries ) {
+                    for ( const entry of entries ) {
+                        out.push(`modified: ${entry.logData().raw}`);
+                    }
+                }
+            }
+            if ( fctxt.type === 'main_frame' || fctxt.type === 'sub_frame' ) {
+                const csps = this.matchAndFetchModifiers(fctxt, 'csp');
+                if ( csps ) {
+                    for ( const csp of csps ) {
+                        out.push(`modified: ${csp.logData().raw}`);
+                    }
+                }
+                const pps = this.matchAndFetchModifiers(fctxt, 'permissions');
+                if ( pps ) {
+                    for ( const pp of pps ) {
+                        out.push(`modified: ${pp.logData().raw}`);
+                    }
+                }
+            }
+        } else if ( redirectEngine ) {
+            const redirects = this.redirectRequest(redirectEngine, fctxt);
+            if ( redirects ) {
+                for ( const redirect of redirects ) {
+                    out.push(`modified: ${redirect.logData().raw}`);
+                }
+            }
+        }
+        const urlskips = this.matchAndFetchModifiers(fctxt, 'urlskip');
+        if ( urlskips ) {
+            for ( const urlskip of urlskips ) {
+                out.push(`modified: ${urlskip.logData().raw}`);
+            }
+        }
+        return out.join('\n');
+    }
+
+    bucketHistogram() {
+        const results = [];
+        for ( const [ bits, bucket ] of this.bitsToBucket ) {
+            for ( const [ th, iunit ] of bucket ) {
+                const token = PatternTokenizer.tokenFromHash(th);
+                const fc = filterGetClass(iunit);
+                const count = fc.getCount !== undefined ? fc.getCount(iunit) : 1;
+                results.push({ bits: bits.toString(16), token, count, f: fc.name });
+            }
+        }
+        results.sort((a, b) => {
+            return b.count - a.count;
+        });
+        console.info(results);
+    }
+
+    // Dump the internal state of the filtering engine to the console.
+    // Useful to make development decisions and investigate issues.
+    dump() {
+        /* IMPORTANT */ initEngineRegisters(this);
+
+        const thConstants = new Map([
+            [ NO_TOKEN_HASH, 'NO_TOKEN_HASH' ],
+            [ DOT_TOKEN_HASH, 'DOT_TOKEN_HASH' ],
+            [ ANY_TOKEN_HASH, 'ANY_TOKEN_HASH' ],
+            [ ANY_HTTPS_TOKEN_HASH, 'ANY_HTTPS_TOKEN_HASH' ],
+            [ ANY_HTTP_TOKEN_HASH, 'ANY_HTTP_TOKEN_HASH' ],
+            [ EMPTY_TOKEN_HASH, 'EMPTY_TOKEN_HASH' ],
+        ]);
+
+        const out = [];
+
+        const toOutput = (depth, line) => {
+            out.push(`${' '.repeat(depth*2)}${line}`);
+        };
+
+        const dumpUnit = (idata, depth = 0) => {
+            const fc = filterGetClass(idata);
+            fcCounts.set(fc.name, (fcCounts.get(fc.name) || 0) + 1);
+            const info = filterDumpInfo(idata) || '';
+            toOutput(depth, info !== '' ? `${fc.name}: ${info}` : fc.name);
+            switch ( fc ) {
+            case FilterBucket:
+            case FilterCompositeAll:
+            case FilterDomainHitAny: {
+                fc.forEach(idata, i => {
+                    dumpUnit(i, depth+1);
+                });
+                break;
+            }
+            case FilterBucketIfOriginHits: {
+                dumpUnit(this.filterData[idata+2], depth+1);
+                dumpUnit(this.filterData[idata+1], depth+1);
+                break;
+            }
+            case FilterBucketIfRegexHits: {
+                dumpUnit(this.filterData[idata+1], depth+1);
+                break;
+            }
+            case FilterPlainTrie: {
+                for ( const details of this.bidiTrie.trieIterator(this.filterData[idata+1]) ) {
+                    toOutput(depth+1, details.pattern);
+                    let ix = details.iextra;
+                    if ( ix === 1 ) { continue; }
+                    for (;;) {
+                        if ( ix === 0 ) { break; }
+                        dumpUnit(this.filterData[ix+0], depth+2);
+                        ix = this.filterData[ix+1];
+                    }
+                }
+                break;
+            }
+            default:
+                break;
+            }
+        };
+
+        const fcCounts = new Map();
+        const thCounts = new Set();
+
+        const realms = new Map([
+            [ BLOCK_REALM, 'block' ],
+            [ BLOCKIMPORTANT_REALM, 'block-important' ],
+            [ ALLOW_REALM, 'unblock' ],
+            [ REDIRECT_REALM, 'redirect' ],
+            [ REMOVEPARAM_REALM, 'removeparam' ],
+            [ CSP_REALM, 'csp' ],
+            [ PERMISSIONS_REALM, 'permissions' ],
+            [ URLTRANSFORM_REALM, 'uritransform' ],
+            [ REPLACE_REALM, 'replace' ],
+            [ URLSKIP_REALM, 'urlskip' ],
+        ]);
+        const partyness = new Map([
+            [ ANYPARTY_REALM, 'any-party' ],
+            [ FIRSTPARTY_REALM, '1st-party' ],
+            [ THIRDPARTY_REALM, '3rd-party' ],
+        ]);
+        for ( const [ realmBits, realmName ] of realms ) {
+            toOutput(1, `+ realm: ${realmName}`);
+            for ( const [ partyBits, partyName ] of partyness ) {
+                toOutput(2, `+ party: ${partyName}`);
+                const processedTypeBits = new Set();
+                for ( const typeName in typeNameToTypeValue ) {
+                    const typeBits = typeNameToTypeValue[typeName];
+                    if ( processedTypeBits.has(typeBits) ) { continue; }
+                    processedTypeBits.add(typeBits);
+                    const bits = realmBits | partyBits | typeBits;
+                    const bucket = this.bitsToBucket.get(bits);
+                    if ( bucket === undefined ) { continue; }
+                    const thCount = bucket.size;
+                    toOutput(3, `+ type: ${typeName} (${thCount})`);
+                    for ( const [ th, iunit ] of bucket) {
+                        thCounts.add(th);
+                        const ths = thConstants.has(th)
+                            ? thConstants.get(th)
+                            : `0x${th.toString(16)}`;
+                        toOutput(4, `+ th: ${ths}`);
+                        dumpUnit(iunit, 5);
+                    }
+                }
+            }
+        }
+
+        const knownTokens =
+            this.urlTokenizer.knownTokens
+                        .reduce((a, b) => b !== 0 ? a+1 : a, 0);
+
+        out.unshift([
+            'Static Network Filtering Engine internals:',
+            `  Distinct token hashes: ${thCounts.size.toLocaleString('en')}`,
+            `  Known-token sieve (Uint8Array): ${knownTokens.toLocaleString('en')} out of 65,536`,
+            `  Filter data (Int32Array): ${this.filterData.length.toLocaleString('en')}`,
+            `  Filter refs (JS array): ${this.filterRefs.length.toLocaleString('en')}`,
+            '  Origin trie container:',
+            this.origHNTrieContainer.dumpInfo().split('\n').map(a => `    ${a}`).join('\n'),
+            '  Request trie container:',
+            this.destHNTrieContainer.dumpInfo().split('\n').map(a => `    ${a}`).join('\n'),
+            '  Pattern trie container:',
+            this.bidiTrie.dumpInfo().split('\n').map(a => `    ${a}`).join('\n'),
+            '+ Filter class stats:',
+            Array.from(fcCounts)
+                 .sort((a, b) => b[1] - a[1])
+                 .map(a => `    ${a[0]}: ${a[1].toLocaleString('en')}`)
+                 .join('\n'),
+            '+ Filter tree:',
+        ].join('\n'));
+        return out.join('\n');
+    }
+}
 
 /******************************************************************************/
 
-StaticNetFilteringEngine.prototype.dnrFromCompiled = function(op, context, ...args) {
+function parseRedirectRequestValue(directive) {
+    if ( directive.cache === null ) {
+        directive.cache = sfp.parseRedirectValue(directive.value);
+    }
+    return directive.cache;
+}
+
+function compareRedirectRequests(redirectEngine, a, b) {
+    const { token: atok, priority: aint, bits: abits } =
+        parseRedirectRequestValue(a);
+    if ( redirectEngine.hasToken(atok) === false ) { return -1; }
+    const { token: btok, priority: bint, bits: bbits } =
+        parseRedirectRequestValue(b);
+    if ( redirectEngine.hasToken(btok) === false ) { return 1; }
+    if ( abits !== bbits ) {
+        if ( (abits & IMPORTANT_REALM) !== 0 ) { return 1; }
+        if ( (bbits & IMPORTANT_REALM) !== 0 ) { return -1; }
+        if ( (abits & ALLOW_REALM) !== 0 ) { return -1; }
+        if ( (bbits & ALLOW_REALM) !== 0 ) { return 1; }
+    }
+    return aint - bint;
+}
+
+function parseQueryPruneValue(directive) {
+    if ( directive.cache === null ) {
+        directive.cache =
+            sfp.parseQueryPruneValue(directive.value);
+    }
+    return directive.cache;
+}
+
+/******************************************************************************/
+
+export function dnrFromCompiled(op, context, ...args) {
     if ( op === 'begin' ) {
         Object.assign(context, {
             good: new Set(),
@@ -5096,1029 +6019,6 @@ StaticNetFilteringEngine.prototype.dnrFromCompiled = function(op, context, ...ar
         generichideExclusions: Array.from(new Set(generichideExclusions)),
         generichideInclusions: Array.from(new Set(generichideInclusions)),
     };
-};
-
-/******************************************************************************/
-
-StaticNetFilteringEngine.prototype.addFilterUnit = function(
-    bits,
-    tokenHash,
-    inewunit
-) {
-    const bucket = this.bitsToBucket.get(bits) || (new Map());
-    if ( bucket.size === 0 ) {
-        this.bitsToBucket.set(bits, bucket);
-    }
-    const istoredunit = bucket.get(tokenHash) || 0;
-    if ( istoredunit === 0 ) {
-        bucket.set(tokenHash, inewunit);
-        return;
-    }
-    if ( filterData[istoredunit+0] === FilterBucket.fid ) {
-        FilterBucket.unshift(istoredunit, inewunit);
-        return;
-    }
-    const ibucketunit = FilterBucket.create();
-    FilterBucket.unshift(ibucketunit, istoredunit);
-    FilterBucket.unshift(ibucketunit, inewunit);
-    bucket.set(tokenHash, ibucketunit);
-    this.unitsToOptimize.push({ bits, tokenHash });
-};
-
-/******************************************************************************/
-
-StaticNetFilteringEngine.prototype.optimize = function(throttle = 0) {
-    if ( this.optimizeTaskId !== undefined ) {
-        dropTask(this.optimizeTaskId);
-        this.optimizeTaskId = undefined;
-    }
-
-    const later = throttle => {
-        this.optimizeTaskId = queueTask(( ) => {
-            this.optimizeTaskId = undefined;
-            this.optimize(throttle);
-        }, 1000);
-    };
-
-    const t0 = Date.now();
-    while ( this.unitsToOptimize.length !== 0 ) {
-        const { bits, tokenHash } = this.unitsToOptimize.pop();
-        const bucket = this.bitsToBucket.get(bits);
-        const iunit = bucket.get(tokenHash);
-        const fc = filterGetClass(iunit);
-        switch ( fc ) {
-        case FilterHostnameDict:
-            FilterHostnameDict.optimize(iunit);
-            break;
-        case FilterBucket: {
-            const optimizeBits =
-                (tokenHash === NO_TOKEN_HASH) || (bits & MODIFY_REALMS) !== 0
-                    ? 0b10
-                    : 0b01;
-            const inewunit = FilterBucket.optimize(iunit, optimizeBits);
-            if ( inewunit !== 0 ) {
-                bucket.set(tokenHash, inewunit);
-            }
-            break;
-        }
-        default:
-            break;
-        }
-        if ( throttle > 0 && (Date.now() - t0) > 40 ) {
-            return later(throttle - 1);
-        }
-    }
-
-    filterArgsToUnit.clear();
-
-    // Here we do not optimize origHNTrieContainer because many origin-related
-    // tries are instantiated on demand.
-    keyvalStore.setItem(
-        'SNFE.destHNTrieContainer.trieDetails',
-        destHNTrieContainer.optimize()
-    );
-    filterDataShrink();
-};
-
-/******************************************************************************/
-
-StaticNetFilteringEngine.prototype.toSelfie = function() {
-    this.optimize(0);
-    bidiTrie.optimize();
-    keyvalStore.setItem('SNFE.origHNTrieContainer.trieDetails',
-        origHNTrieContainer.optimize()
-    );
-    return {
-        version: this.selfieVersion,
-        processedFilterCount: this.processedFilterCount,
-        acceptedCount: this.acceptedCount,
-        discardedCount: this.discardedCount,
-        bitsToBucket: this.bitsToBucket,
-        urlTokenizer: urlTokenizer.toSelfie(),
-        destHNTrieContainer: destHNTrieContainer.toSelfie(),
-        origHNTrieContainer: origHNTrieContainer.toSelfie(),
-        bidiTrie: bidiTrie.toSelfie(),
-        filterData: filterDataToSelfie(),
-        filterRefs: filterRefsToSelfie(),
-    };
-};
-
-StaticNetFilteringEngine.prototype.serialize = function() {
-    return this.toSelfie();
-};
-
-/******************************************************************************/
-
-StaticNetFilteringEngine.prototype.fromSelfie = function(selfie) {
-    if ( typeof selfie !== 'object' || selfie === null ) { return; }
-
-    this.reset();
-
-    this.notReady = true;
-
-    const results = [
-        destHNTrieContainer.fromSelfie(selfie.destHNTrieContainer),
-        origHNTrieContainer.fromSelfie(selfie.origHNTrieContainer),
-        bidiTrie.fromSelfie(selfie.bidiTrie),
-        filterDataFromSelfie(selfie.filterData),
-        filterRefsFromSelfie(selfie.filterRefs),
-    ];
-    if ( results.slice(1).every(v => v === true) === false ) { return false; }
-
-    if ( selfie.version !== this.selfieVersion ) { return false; }
-    this.processedFilterCount = selfie.processedFilterCount;
-    this.acceptedCount = selfie.acceptedCount;
-    this.discardedCount = selfie.discardedCount;
-    this.bitsToBucket = selfie.bitsToBucket;
-    urlTokenizer.fromSelfie(selfie.urlTokenizer);
-
-    // If this point is never reached, it means the internal state is
-    // unreliable, and the caller is then responsible for resetting the
-    // engine and populate properly, in which case the `notReady` barrier
-    // will be properly reset.
-
-    this.notReady = false;
-
-    return true;
-};
-
-StaticNetFilteringEngine.prototype.unserialize = function(selfie) {
-    return this.fromSelfie(selfie);
-};
-
-/******************************************************************************/
-
-StaticNetFilteringEngine.prototype.createCompiler = function() {
-    return new FilterCompiler();
-};
-
-/******************************************************************************/
-
-StaticNetFilteringEngine.prototype.fromCompiled = function(reader) {
-    reader.select('NETWORK_FILTERS:GOOD');
-    while ( reader.next() ) {
-        this.acceptedCount += 1;
-        if ( this.goodFilters.has(reader.line) ) {
-            this.discardedCount += 1;
-        } else {
-            this.goodFilters.add(reader.line);
-        }
-    }
-
-    reader.select('NETWORK_FILTERS:BAD');
-    while ( reader.next() ) {
-        this.badFilters.add(reader.line);
-    }
-};
-
-/******************************************************************************/
-
-StaticNetFilteringEngine.prototype.matchAndFetchModifiers = function(
-    fctxt,
-    modifierName
-) {
-    if ( this.notReady ) { return; }
-
-    const typeBits = typeNameToTypeValue[fctxt.type] || otherTypeBitValue;
-
-    resetRegisters(fctxt, typeBits);
-
-    const modifierType = modifierTypeFromName.get(modifierName);
-    const modifierBits = modifierBitsFromType.get(modifierType);
-
-    const partyBits = fctxt.is3rdPartyToDoc() ? THIRDPARTY_REALM : FIRSTPARTY_REALM;
-
-    const catBits00 = modifierBits;
-    const catBits01 = modifierBits | typeBits;
-    const catBits10 = modifierBits | partyBits;
-    const catBits11 = modifierBits | typeBits | partyBits;
-
-    const bucket00 = this.bitsToBucket.get(catBits00);
-    const bucket01 = typeBits !== 0
-        ? this.bitsToBucket.get(catBits01)
-        : undefined;
-    const bucket10 = partyBits !== 0
-        ? this.bitsToBucket.get(catBits10)
-        : undefined;
-    const bucket11 = typeBits !== 0 && partyBits !== 0
-        ? this.bitsToBucket.get(catBits11)
-        : undefined;
-
-    if (
-        bucket00 === undefined && bucket01 === undefined &&
-        bucket10 === undefined && bucket11 === undefined
-    ) {
-        return;
-    }
-
-    const results = [];
-    const env = {
-        type: modifierType || 0,
-        bits: 0,
-        th: 0,
-        iunit: 0,
-        results,
-    };
-
-    const tokenHashes = urlTokenizer.getTokens();
-    let i = 0;
-    let th = 0, iunit = 0;
-    for (;;) {
-        th = tokenHashes[i];
-        if ( th === INVALID_TOKEN_HASH ) { break; }
-        env.th = th;
-        $tokenBeg = tokenHashes[i+1];
-        if (
-            (bucket00 !== undefined) &&
-            (iunit = bucket00.get(th) || 0) !== 0
-        ) {
-            env.bits = catBits00; env.iunit = iunit;
-            filterMatchAndFetchModifiers(iunit, env);
-        }
-        if (
-            (bucket01 !== undefined) &&
-            (iunit = bucket01.get(th) || 0) !== 0
-        ) {
-            env.bits = catBits01; env.iunit = iunit;
-            filterMatchAndFetchModifiers(iunit, env);
-        }
-        if (
-            (bucket10 !== undefined) &&
-            (iunit = bucket10.get(th) || 0) !== 0
-        ) {
-            env.bits = catBits10; env.iunit = iunit;
-            filterMatchAndFetchModifiers(iunit, env);
-        }
-        if (
-            (bucket11 !== undefined) &&
-            (iunit = bucket11.get(th) || 0) !== 0
-        ) {
-            env.bits = catBits11; env.iunit = iunit;
-            filterMatchAndFetchModifiers(iunit, env);
-        }
-        i += 2;
-    }
-
-    if ( results.length === 0 ) { return; }
-
-    // One single result is expected to be a common occurrence, and in such
-    // case there is no need to process exception vs. block, block important
-    // occurrences.
-    if ( results.length === 1 ) {
-        const result = results[0];
-        if ( (result.bits & ALLOW_REALM) !== 0 ) { return; }
-        return [ result ];
-    }
-
-    const toAddImportant = new Map();
-    const toAdd = new Map();
-    const toRemove = new Map();
-
-    for ( const result of results ) {
-        const actionBits = result.bits & BLOCKALLOW_REALM;
-        const modifyValue = result.value;
-        if ( actionBits === BLOCKIMPORTANT_REALM ) {
-            toAddImportant.set(modifyValue, result);
-        } else if ( actionBits === BLOCK_REALM ) {
-            toAdd.set(modifyValue, result);
-        } else {
-            toRemove.set(modifyValue, result);
-        }
-    }
-    if ( toAddImportant.size === 0 && toAdd.size === 0 ) { return; }
-
-    // Remove entries overridden by important block filters.
-    if ( toAddImportant.size !== 0 ) {
-        for ( const key of toAddImportant.keys() ) {
-            toAdd.delete(key);
-            toRemove.delete(key);
-        }
-    }
-
-    // Exception filters
-    //
-    // Remove excepted block filters and unused exception filters.
-    //
-    // Special case, except-all:
-    // - Except-all applies only if there is at least one normal block filters.
-    // - Except-all does not apply to important block filters.
-    if ( toRemove.size !== 0 ) {
-        if ( toRemove.has('') === false ) {
-            for ( const key of toRemove.keys() ) {
-                if ( toAdd.has(key) ) {
-                    toAdd.delete(key);
-                } else {
-                    toRemove.delete(key);
-                }
-            }
-        } else if ( toAdd.size !== 0 ) {
-            toAdd.clear();
-            if ( toRemove.size !== 1 ) {
-                const entry = toRemove.get('');
-                toRemove.clear();
-                toRemove.set('', entry);
-            }
-        } else {
-            toRemove.clear();
-        }
-    }
-
-    if (
-        toAdd.size === 0 &&
-        toAddImportant.size === 0 &&
-        toRemove.size === 0
-    ) {
-        return;
-    }
-
-    const out = Array.from(toAdd.values());
-    if ( toAddImportant.size !== 0 ) {
-        out.push(...toAddImportant.values());
-    }
-    if ( toRemove.size !== 0 ) {
-        out.push(...toRemove.values());
-    }
-    return out;
-};
-
-/******************************************************************************/
-
-StaticNetFilteringEngine.prototype.realmMatchString = function(
-    realmBits,
-    typeBits,
-    partyBits
-) {
-    if ( this.notReady ) { return false; }
-
-    const exactType = typeBits & 0x80000000;
-    typeBits &= 0x7FFFFFFF;
-
-    const catBits00 = realmBits;
-    const catBits01 = realmBits | typeBits;
-    const catBits10 = realmBits | partyBits;
-    const catBits11 = realmBits | typeBits | partyBits;
-
-    const bucket00 = exactType === 0
-        ? this.bitsToBucket.get(catBits00)
-        : undefined;
-    const bucket01 = exactType !== 0 || typeBits !== 0
-        ? this.bitsToBucket.get(catBits01)
-        : undefined;
-    const bucket10 = exactType === 0 && partyBits !== 0
-        ? this.bitsToBucket.get(catBits10)
-        : undefined;
-    const bucket11 = (exactType !== 0 || typeBits !== 0) && partyBits !== 0
-        ? this.bitsToBucket.get(catBits11)
-        : undefined;
-
-    if (
-        bucket00 === undefined && bucket01 === undefined &&
-        bucket10 === undefined && bucket11 === undefined
-    ) {
-        return false;
-    }
-
-    let catBits = 0, iunit = 0;
-
-    // Pure hostname-based filters
-    let tokenHash = DOT_TOKEN_HASH;
-    if (
-        (bucket00 !== undefined) &&
-        (iunit = bucket00.get(DOT_TOKEN_HASH) || 0) !== 0 &&
-        (filterMatch(iunit) === true)
-    ) {
-        catBits = catBits00;
-    } else if (
-        (bucket01 !== undefined) &&
-        (iunit = bucket01.get(DOT_TOKEN_HASH) || 0) !== 0 &&
-        (filterMatch(iunit) === true)
-    ) {
-        catBits = catBits01;
-    } else if (
-        (bucket10 !== undefined) &&
-        (iunit = bucket10.get(DOT_TOKEN_HASH) || 0) !== 0 &&
-        (filterMatch(iunit) === true)
-    ) {
-        catBits = catBits10;
-    } else if (
-        (bucket11 !== undefined) &&
-        (iunit = bucket11.get(DOT_TOKEN_HASH) || 0) !== 0 &&
-        (filterMatch(iunit) === true)
-    ) {
-        catBits = catBits11;
-    }
-    // Pattern-based filters
-    else {
-        const tokenHashes = urlTokenizer.getTokens();
-        let i = 0;
-        for (;;) {
-            tokenHash = tokenHashes[i];
-            if ( tokenHash === INVALID_TOKEN_HASH ) { return false; }
-            $tokenBeg = tokenHashes[i+1];
-            if (
-                (bucket00 !== undefined) &&
-                (iunit = bucket00.get(tokenHash) || 0) !== 0 &&
-                (filterMatch(iunit) === true)
-            ) {
-                catBits = catBits00;
-                break;
-            }
-            if (
-                (bucket01 !== undefined) &&
-                (iunit = bucket01.get(tokenHash) || 0) !== 0 &&
-                (filterMatch(iunit) === true)
-            ) {
-                catBits = catBits01;
-                break;
-            }
-            if (
-                (bucket10 !== undefined) &&
-                (iunit = bucket10.get(tokenHash) || 0) !== 0 &&
-                (filterMatch(iunit) === true)
-            ) {
-                catBits = catBits10;
-                break;
-            }
-            if (
-                (bucket11 !== undefined) &&
-                (iunit = bucket11.get(tokenHash) || 0) !== 0 &&
-                (filterMatch(iunit) === true)
-            ) {
-                catBits = catBits11;
-                break;
-            }
-            i += 2;
-        }
-    }
-
-    this.$catBits = catBits;
-    this.$tokenHash = tokenHash;
-    this.$filterUnit = iunit;
-    return true;
-};
-
-/******************************************************************************/
-
-// https://github.com/chrisaljoudi/uBlock/issues/116
-//   Some type of requests are exceptional, they need custom handling,
-//   not the generic handling.
-// https://github.com/chrisaljoudi/uBlock/issues/519
-//   Use exact type match for anything beyond `other`. Also, be prepared to
-//   support unknown types.
-// https://github.com/uBlockOrigin/uBlock-issues/issues/1501
-//   Add support to evaluate allow realm before block realm.
-
-/**
- * Matches a URL string using filtering context.
- * @param {FilteringContext} fctxt - The filtering context
- * @param {integer} [modifier=0] - A bit vector modifying the behavior of the
- *   matching algorithm:
- *   Bit 0: match exact type.
- *   Bit 1: lookup allow realm regardless of whether there was a match in
- *          block realm.
- *
- * @returns {integer} 0=no match, 1=block, 2=allow (exception)
- */
-StaticNetFilteringEngine.prototype.matchRequest = function(fctxt, modifiers = 0) {
-    let typeBits = typeNameToTypeValue[fctxt.type];
-    if ( modifiers === 0 ) {
-        if ( typeBits === undefined ) {
-            typeBits = otherTypeBitValue;
-        } else if ( typeBits === 0 || typeBits > otherTypeBitValue ) {
-            modifiers |= 0b0001;
-        }
-    }
-    if ( (modifiers & 0b0001) !== 0 ) {
-        if ( typeBits === undefined ) { return 0; }
-        typeBits |= 0x80000000;
-    }
-
-    const partyBits = fctxt.is3rdPartyToDoc() ? THIRDPARTY_REALM : FIRSTPARTY_REALM;
-
-    resetRegisters(fctxt, typeBits);
-
-    this.$filterUnit = 0;
-
-    // Evaluate block realm before allow realm, and allow realm before
-    // block-important realm, i.e. by order of likelihood of a match.
-    const r = this.realmMatchString(BLOCK_REALM, typeBits, partyBits);
-    if ( r || (modifiers & 0b0010) !== 0 ) {
-        if ( $isBlockImportant ) { return 1; }
-        if ( this.realmMatchString(ALLOW_REALM, typeBits, partyBits) ) {
-            if ( this.realmMatchString(BLOCKIMPORTANT_REALM, typeBits, partyBits) ) {
-                return 1;
-            }
-            return 2;
-        }
-        if ( r ) { return 1; }
-    }
-    return 0;
-};
-
-/******************************************************************************/
-
-StaticNetFilteringEngine.prototype.matchHeaders = function(fctxt, ...headers) {
-    const typeBits = typeNameToTypeValue[fctxt.type] || otherTypeBitValue;
-    const partyBits = fctxt.is3rdPartyToDoc() ? THIRDPARTY_REALM : FIRSTPARTY_REALM;
-
-    resetRegisters(fctxt, typeBits);
-
-    $httpHeaders.init(...headers);
-
-    this.$filterUnit = 0;
-
-    let r = 0;
-    if ( this.realmMatchString(HEADERS_REALM | BLOCK_REALM, typeBits, partyBits) ) {
-        r = 1;
-    }
-    if ( r !== 0 && $isBlockImportant !== true ) {
-        if ( this.realmMatchString(HEADERS_REALM | ALLOW_REALM, typeBits, partyBits) ) {
-            r = 2;
-        } else if ( this.realmMatchString(ALLOW_REALM, typeBits, partyBits) ) {
-            r = 2;
-        }
-        if ( r === 2 ) {
-            if ( this.realmMatchString(HEADERS_REALM | BLOCKIMPORTANT_REALM, typeBits, partyBits) ) {
-                r = 1;
-            }
-        }
-    }
-
-    $httpHeaders.reset();
-
-    return r;
-};
-
-/******************************************************************************/
-
-StaticNetFilteringEngine.prototype.redirectRequest = function(redirectEngine, fctxt) {
-    const directives = this.matchAndFetchModifiers(fctxt, 'redirect-rule');
-    // No directive is the most common occurrence.
-    if ( directives === undefined ) { return; }
-    const highest = directives.length - 1;
-    // More than a single directive means more work.
-    if ( highest !== 0 ) {
-        directives.sort((a, b) => compareRedirectRequests(redirectEngine, a, b));
-    }
-    // Redirect to highest-ranked directive
-    const directive = directives[highest];
-    if ( (directive.bits & ALLOW_REALM) !== 0 ) { return directives; }
-    const { token } = parseRedirectRequestValue(directive);
-    fctxt.redirectURL = redirectEngine.tokenToURL(fctxt, token);
-    if ( fctxt.redirectURL === undefined ) { return; }
-    return directives;
-};
-
-function parseRedirectRequestValue(directive) {
-    if ( directive.cache === null ) {
-        directive.cache = sfp.parseRedirectValue(directive.value);
-    }
-    return directive.cache;
-}
-
-function compareRedirectRequests(redirectEngine, a, b) {
-    const { token: atok, priority: aint, bits: abits } =
-        parseRedirectRequestValue(a);
-    if ( redirectEngine.hasToken(atok) === false ) { return -1; }
-    const { token: btok, priority: bint, bits: bbits } =
-        parseRedirectRequestValue(b);
-    if ( redirectEngine.hasToken(btok) === false ) { return 1; }
-    if ( abits !== bbits ) {
-        if ( (abits & IMPORTANT_REALM) !== 0 ) { return 1; }
-        if ( (bbits & IMPORTANT_REALM) !== 0 ) { return -1; }
-        if ( (abits & ALLOW_REALM) !== 0 ) { return -1; }
-        if ( (bbits & ALLOW_REALM) !== 0 ) { return 1; }
-    }
-    return aint - bint;
 }
 
 /******************************************************************************/
-
-StaticNetFilteringEngine.prototype.transformURL = function(fctxt, out = []) {
-    const directives = this.matchAndFetchModifiers(fctxt, 'uritransform');
-    if ( directives === undefined ) { return; }
-    const redirectURL = new URL(fctxt.url);
-    for ( const directive of directives ) {
-        if ( (directive.bits & ALLOW_REALM) !== 0 ) {
-            out.push(directive);
-            continue;
-        }
-        if ( directive.cache === null ) {
-            directive.cache = sfp.parseReplaceByRegexValue(directive.value);
-        }
-        const cache = directive.cache;
-        if ( cache === undefined ) { continue; }
-        let { re } = cache;
-        const before = redirectURL.href;
-        if ( re === undefined ) {
-            const logdata = directive.logData();
-            if ( logdata === undefined ) { continue; }
-            try { re = new RegExp(logdata.regex, cache.flags); }
-            catch { continue; }
-        }
-        if ( re.test(before) !== true ) { continue; }
-        const after = before.replace(re, cache.replacement);
-        try { void new URL(after); } catch { continue; }
-        if ( after === before ) { continue; }
-        redirectURL.href = after;
-        out.push(directive);
-        break;
-    }
-    if ( out.length === 0 ) { return; }
-    if ( redirectURL.href !== fctxt.url ) {
-        fctxt.redirectURL = redirectURL.href;
-    }
-    return out;
-};
-
-StaticNetFilteringEngine.prototype.urlSkip = function(
-    fctxt,
-    blocked,
-    out = []
-) {
-    if ( fctxt.redirectURL !== undefined ) { return; }
-    const directives = this.matchAndFetchModifiers(fctxt, 'urlskip');
-    if ( directives === undefined ) { return; }
-    for ( const directive of directives ) {
-        if ( (directive.bits & ALLOW_REALM) !== 0 ) {
-            out.push(directive);
-            continue;
-        }
-        const urlin = fctxt.url;
-        const value = directive.value;
-        const steps = value.includes(' ') && value.split(/ +/) || [ value ];
-        const urlout = urlSkip(urlin, blocked, steps, directive);
-        if ( urlout === undefined ) { continue; }
-        if ( urlout === urlin ) { continue; }
-        fctxt.redirectURL = urlout;
-        out.push(directive);
-        break;
-    }
-    if ( out.length === 0 ) { return; }
-    return out;
-};
-
-/******************************************************************************/
-
-// https://github.com/uBlockOrigin/uBlock-issues/issues/1626
-//   Do not redirect when the number of query parameters does not change.
-
-StaticNetFilteringEngine.prototype.filterQuery = function(fctxt, out = []) {
-    if ( fctxt.redirectURL !== undefined ) { return; }
-    const directives = this.matchAndFetchModifiers(fctxt, 'removeparam');
-    if ( directives === undefined ) { return; }
-    const url = fctxt.url;
-    const qpos = url.indexOf('?');
-    if ( qpos === -1 ) { return; }
-    let hpos = url.indexOf('#', qpos + 1);
-    if ( hpos === -1 ) { hpos = url.length; }
-    const params = [];
-    const query = url.slice(qpos + 1, hpos);
-    for ( let i = 0; i < query.length; ) {
-        let pos = query.indexOf('&', i);
-        if ( pos === -1 ) { pos = query.length; }
-        const kv = query.slice(i, pos);
-        i = pos + 1;
-        pos = kv.indexOf('=');
-        if ( pos !== -1 ) {
-            params.push(kv.slice(0, pos), kv.slice(pos + 1));
-        } else {
-            params.push(kv, '');
-        }
-    }
-    const beforeParamCount = params.length;
-    for ( const directive of directives ) {
-        if ( params.length === 0 ) { break; }
-        const isException = (directive.bits & ALLOW_REALM) !== 0;
-        if ( isException && directive.value === '' ) {
-            out.push(directive);
-            break;
-        }
-        const { all, bad, name, not, re } = parseQueryPruneValue(directive);
-        if ( bad ) { continue; }
-        if ( all ) {
-            if ( isException === false ) { params.length = 0; }
-            out.push(directive);
-            break;
-        }
-        let filtered = false;
-        let matched = false;
-        let i = params.length;
-        while ( i > 0 ) {
-            i -= 2;
-            if ( name !== undefined ) {
-                matched = params[i] === name;
-            } else if ( re !== undefined ) {
-                const key = params[i+0];
-                const raw = params[i+1];
-                let value = raw;
-                try { value = decodeURIComponent(value); }
-                catch { }
-                matched = re.test(`${key}=${value}`);
-            }
-            if ( matched === not ) { continue; }
-            if ( isException === false ) {
-                params.splice(i, 2);
-            }
-            filtered = true;
-        }
-        if ( filtered ) {
-            out.push(directive);
-        }
-    }
-    if ( out.length === 0 ) { return; }
-    if ( params.length !== beforeParamCount ) {
-        fctxt.redirectURL = url.slice(0, qpos);
-        if ( params.length !== 0 ) {
-            const queryParts = [];
-            for ( let i = 0; i < params.length; i += 2 ) {
-                const key = params[i+0];
-                const val = params[i+1];
-                queryParts.push(val !== '' ? `${key}=${val}` : key);
-            }
-            fctxt.redirectURL += '?' + queryParts.join('&');
-        }
-        if ( hpos !== url.length ) {
-            fctxt.redirectURL += url.slice(hpos);
-        }
-    }
-    return out;
-};
-
-function parseQueryPruneValue(directive) {
-    if ( directive.cache === null ) {
-        directive.cache =
-            sfp.parseQueryPruneValue(directive.value);
-    }
-    return directive.cache;
-}
-
-/******************************************************************************/
-
-StaticNetFilteringEngine.prototype.hasQuery = function(fctxt) {
-    urlTokenizer.setURL(fctxt.url);
-    return urlTokenizer.hasQuery();
-};
-
-/******************************************************************************/
-
-StaticNetFilteringEngine.prototype.toLogData = function() {
-    if ( this.$filterUnit !== 0 ) {
-        return new LogData(this.$catBits, this.$tokenHash, this.$filterUnit);
-    }
-};
-
-/******************************************************************************/
-
-StaticNetFilteringEngine.prototype.isBlockImportant = function() {
-    return this.$filterUnit !== 0 && $isBlockImportant;
-};
-
-/******************************************************************************/
-
-StaticNetFilteringEngine.prototype.getFilterCount = function() {
-    return this.acceptedCount - this.discardedCount;
-};
-
-/******************************************************************************/
-
-StaticNetFilteringEngine.prototype.enableWASM = function(wasmModuleFetcher, path) {
-    return Promise.all([
-        bidiTrie.enableWASM(wasmModuleFetcher, path),
-        origHNTrieContainer.enableWASM(wasmModuleFetcher, path),
-        destHNTrieContainer.enableWASM(wasmModuleFetcher, path),
-    ]).then(results => {
-        return results.every(a => a === true);
-    });
-};
-
-/******************************************************************************/
-
-StaticNetFilteringEngine.prototype.test = function(details) {
-    const { url, type, from, redirectEngine } = details;
-    if ( url === undefined ) { return; }
-    const fctxt = new FilteringContext();
-    fctxt.setURL(url);
-    fctxt.setType(type || '');
-    fctxt.setDocOriginFromURL(from || '');
-    const r = this.matchRequest(fctxt);
-    const out = [ `url: ${url}` ];
-    if ( type ) {
-        out.push(`type: ${type}`);
-    }
-    if ( from ) {
-        out.push(`context: ${from}`);
-    }
-    if ( r !== 0 ) {
-        const logdata = this.toLogData();
-        if ( r === 1 ) {
-            out.push(`blocked: ${logdata.raw}`);
-        } else if ( r === 2 ) {
-            out.push(`unblocked: ${logdata.raw}`);
-        }
-    } else {
-        out.push('not blocked');
-    }
-    if ( r !== 1 ) {
-        const entries = this.transformURL(fctxt);
-        if ( entries ) {
-            for ( const entry of entries ) {
-                out.push(`modified: ${entry.logData().raw}`);
-            }
-        }
-        if ( fctxt.redirectURL !== undefined && this.hasQuery(fctxt) ) {
-            const entries = this.filterQuery(fctxt, 'removeparam');
-            if ( entries ) {
-                for ( const entry of entries ) {
-                    out.push(`modified: ${entry.logData().raw}`);
-                }
-            }
-        }
-        if ( fctxt.type === 'main_frame' || fctxt.type === 'sub_frame' ) {
-            const csps = this.matchAndFetchModifiers(fctxt, 'csp');
-            if ( csps ) {
-                for ( const csp of csps ) {
-                    out.push(`modified: ${csp.logData().raw}`);
-                }
-            }
-            const pps = this.matchAndFetchModifiers(fctxt, 'permissions');
-            if ( pps ) {
-                for ( const pp of pps ) {
-                    out.push(`modified: ${pp.logData().raw}`);
-                }
-            }
-        }
-    } else if ( redirectEngine ) {
-        const redirects = this.redirectRequest(redirectEngine, fctxt);
-        if ( redirects ) {
-            for ( const redirect of redirects ) {
-                out.push(`modified: ${redirect.logData().raw}`);
-            }
-        }
-    }
-    const urlskips = this.matchAndFetchModifiers(fctxt, 'urlskip');
-    if ( urlskips ) {
-        for ( const urlskip of urlskips ) {
-            out.push(`modified: ${urlskip.logData().raw}`);
-        }
-    }
-    return out.join('\n');
-}
-
-/******************************************************************************/
-
-StaticNetFilteringEngine.prototype.bucketHistogram = function() {
-    const results = [];
-    for ( const [ bits, bucket ] of this.bitsToBucket ) {
-        for ( const [ th, iunit ] of bucket ) {
-            const token = urlTokenizer.stringFromTokenHash(th);
-            const fc = filterGetClass(iunit);
-            const count = fc.getCount !== undefined ? fc.getCount(iunit) : 1;
-            results.push({ bits: bits.toString(16), token, count, f: fc.name });
-        }
-    }
-    results.sort((a, b) => {
-        return b.count - a.count;
-    });
-    console.info(results);
-};
-
-/******************************************************************************/
-
-// Dump the internal state of the filtering engine to the console.
-// Useful to make development decisions and investigate issues.
-
-StaticNetFilteringEngine.prototype.dump = function() {
-    const thConstants = new Map([
-        [ NO_TOKEN_HASH, 'NO_TOKEN_HASH' ],
-        [ DOT_TOKEN_HASH, 'DOT_TOKEN_HASH' ],
-        [ ANY_TOKEN_HASH, 'ANY_TOKEN_HASH' ],
-        [ ANY_HTTPS_TOKEN_HASH, 'ANY_HTTPS_TOKEN_HASH' ],
-        [ ANY_HTTP_TOKEN_HASH, 'ANY_HTTP_TOKEN_HASH' ],
-        [ EMPTY_TOKEN_HASH, 'EMPTY_TOKEN_HASH' ],
-    ]);
-
-    const out = [];
-
-    const toOutput = (depth, line) => {
-        out.push(`${' '.repeat(depth*2)}${line}`);
-    };
-
-    const dumpUnit = (idata, depth = 0) => {
-        const fc = filterGetClass(idata);
-        fcCounts.set(fc.name, (fcCounts.get(fc.name) || 0) + 1);
-        const info = filterDumpInfo(idata) || '';
-        toOutput(depth, info !== '' ? `${fc.name}: ${info}` : fc.name);
-        switch ( fc ) {
-        case FilterBucket:
-        case FilterCompositeAll:
-        case FilterDomainHitAny: {
-            fc.forEach(idata, i => {
-                dumpUnit(i, depth+1);
-            });
-            break;
-        }
-        case FilterBucketIfOriginHits: {
-            dumpUnit(filterData[idata+2], depth+1);
-            dumpUnit(filterData[idata+1], depth+1);
-            break;
-        }
-        case FilterBucketIfRegexHits: {
-            dumpUnit(filterData[idata+1], depth+1);
-            break;
-        }
-        case FilterPlainTrie: {
-            for ( const details of bidiTrie.trieIterator(filterData[idata+1]) ) {
-                toOutput(depth+1, details.pattern);
-                let ix = details.iextra;
-                if ( ix === 1 ) { continue; }
-                for (;;) {
-                    if ( ix === 0 ) { break; }
-                    dumpUnit(filterData[ix+0], depth+2);
-                    ix = filterData[ix+1];
-                }
-            }
-            break;
-        }
-        default:
-            break;
-        }
-    };
-
-    const fcCounts = new Map();
-    const thCounts = new Set();
-
-    const realms = new Map([
-        [ BLOCK_REALM, 'block' ],
-        [ BLOCKIMPORTANT_REALM, 'block-important' ],
-        [ ALLOW_REALM, 'unblock' ],
-        [ REDIRECT_REALM, 'redirect' ],
-        [ REMOVEPARAM_REALM, 'removeparam' ],
-        [ CSP_REALM, 'csp' ],
-        [ PERMISSIONS_REALM, 'permissions' ],
-        [ URLTRANSFORM_REALM, 'uritransform' ],
-        [ REPLACE_REALM, 'replace' ],
-        [ URLSKIP_REALM, 'urlskip' ],
-    ]);
-    const partyness = new Map([
-        [ ANYPARTY_REALM, 'any-party' ],
-        [ FIRSTPARTY_REALM, '1st-party' ],
-        [ THIRDPARTY_REALM, '3rd-party' ],
-    ]);
-    for ( const [ realmBits, realmName ] of realms ) {
-        toOutput(1, `+ realm: ${realmName}`);
-        for ( const [ partyBits, partyName ] of partyness ) {
-            toOutput(2, `+ party: ${partyName}`);
-            const processedTypeBits = new Set();
-            for ( const typeName in typeNameToTypeValue ) {
-                const typeBits = typeNameToTypeValue[typeName];
-                if ( processedTypeBits.has(typeBits) ) { continue; }
-                processedTypeBits.add(typeBits);
-                const bits = realmBits | partyBits | typeBits;
-                const bucket = this.bitsToBucket.get(bits);
-                if ( bucket === undefined ) { continue; }
-                const thCount = bucket.size;
-                toOutput(3, `+ type: ${typeName} (${thCount})`);
-                for ( const [ th, iunit ] of bucket) {
-                    thCounts.add(th);
-                    const ths = thConstants.has(th)
-                        ? thConstants.get(th)
-                        : `0x${th.toString(16)}`;
-                    toOutput(4, `+ th: ${ths}`);
-                    dumpUnit(iunit, 5);
-                }
-            }
-        }
-    }
-
-    const knownTokens =
-        urlTokenizer.knownTokens
-                    .reduce((a, b) => b !== 0 ? a+1 : a, 0);
-
-    out.unshift([
-        'Static Network Filtering Engine internals:',
-        `  Distinct token hashes: ${thCounts.size.toLocaleString('en')}`,
-        `  Known-token sieve (Uint8Array): ${knownTokens.toLocaleString('en')} out of 65,536`,
-        `  Filter data (Int32Array): ${filterDataWritePtr.toLocaleString('en')}`,
-        `  Filter refs (JS array): ${filterRefsWritePtr.toLocaleString('en')}`,
-        '  Origin trie container:',
-        origHNTrieContainer.dumpInfo().split('\n').map(a => `    ${a}`).join('\n'),
-        '  Request trie container:',
-        destHNTrieContainer.dumpInfo().split('\n').map(a => `    ${a}`).join('\n'),
-        '  Pattern trie container:',
-        bidiTrie.dumpInfo().split('\n').map(a => `    ${a}`).join('\n'),
-        '+ Filter class stats:',
-        Array.from(fcCounts)
-             .sort((a, b) => b[1] - a[1])
-             .map(a => `    ${a[0]}: ${a[1].toLocaleString('en')}`)
-             .join('\n'),
-        '+ Filter tree:',
-    ].join('\n'));
-    return out.join('\n');
-};
-
-/******************************************************************************/
-
-const staticNetFilteringEngine = new StaticNetFilteringEngine();
-
-export default staticNetFilteringEngine;
