@@ -8,54 +8,70 @@
 <link rel="stylesheet" href="css/default.css">
 <link rel="stylesheet" href="css/common.css">
 <link rel="stylesheet" href="css/fa-icons.css">
-<link rel="stylesheet" href="css/filtering-mode.css">
 <link rel="stylesheet" href="css/popup.css">
 <title data-i18n="extName"></title>
 </head>
 
-<body class="loading busy">
+<body class="loading">
 
 <main>
-    <div id="hostname"><span></span>&shy;<span></span></div>
-    <!-- -------- -->
-    <div class="filteringModeSlider needData">
-        <div class="filteringModeButton"><div></div></div>
-        <span data-level="0" aria-label="filteringMode0Name"></span>
-        <span data-level="1" aria-label="filteringMode1Name"></span>
-        <span data-level="2" aria-label="filteringMode2Name"></span>
-        <span data-level="3" aria-label="filteringMode3Name"></span>
-    </div>
-    <!-- -------- -->
-    <div id="filteringModeText" class="needData"><label data-i18n="popupFilteringModeLabel">_</label><br><span>_</span><span></span></div>
-    <!-- -------- -->
-    <div class="toolMenu localTools needHTTP">
-        <label data-i18n="popupLocalToolsLabel"></label>
-        <span id="gotoZapper" class="tool enabled" tabindex="0">
-            <span class="fa-icon">bolt</span>
+    <header class="popup-header">
+        <img src="img/icon_64.png" alt="" width="26" height="26">
+        <strong id="hostname"><bdi></bdi></strong>
+        <button type="button" id="gotoMatchedRules" class="header-action glass" aria-label="popupTipMatchedRules" data-i18n-title="popupTipMatchedRules" disabled>
+            <span class="fa-icon" aria-hidden="true">list-alt</span>
+        </button>
+        <button type="button" id="gotoDashboard" class="header-action glass" aria-label="settingsPageName" data-i18n-title="settingsPageName">
+            <span class="fa-icon" aria-hidden="true">cogs</span>
+        </button>
+    </header>
+    <section class="strength-card glass">
+        <div class="strength-heading">
+            <span id="filteringModeLabel" data-i18n="popupFilteringStrengthLabel"></span>
+            <strong id="modeName"></strong>
+        </div>
+        <div id="filteringModes" role="slider" tabindex="0" aria-labelledby="filteringModeLabel" aria-describedby="modeName" aria-valuemin="0" aria-valuemax="3" aria-valuenow="0" aria-disabled="true">
+            <div class="strength-track" aria-hidden="true">
+                <span class="strength-rail"></span><span class="strength-fill"></span>
+                <span class="strength-stop" data-level="0" data-i18n="filteringMode0Name"></span>
+                <span class="strength-stop" data-level="1" data-i18n="filteringMode1Name"></span>
+                <span class="strength-stop" data-level="2" data-i18n="filteringMode2Name"></span>
+                <span class="strength-stop" data-level="3" data-i18n="filteringMode3Name"></span>
+                <span class="strength-knob"><img src="img/icon_64.png" alt="" width="16" height="16"></span>
+            </div>
+        </div>
+        <div class="strength-labels" aria-hidden="true">
+            <span data-level="0" data-i18n="filteringMode0Name"></span>
+            <span data-level="1" data-i18n="filteringMode1Name"></span>
+            <span data-level="2" data-i18n="filteringMode2Name"></span>
+            <span data-level="3" data-i18n="filteringMode3Name"></span>
+        </div>
+        <p id="modeDescription" role="status"></p>
+    </section>
+    <div class="tool-grid needHTTP">
+        <button type="button" id="gotoZapper" class="tool-tile glass">
+            <span class="fa-icon" aria-hidden="true">bolt</span>
             <span data-i18n="zapperTipEnter">_</span>
-        </span>
-        <span id="gotoPicker" class="tool enabled" tabindex="0">
-            <span class="fa-icon">eye-slash</span>
+        </button>
+        <button type="button" id="gotoPicker" class="tool-tile glass">
+            <span class="fa-icon" aria-hidden="true">eye-slash</span>
             <span data-i18n="pickerTipEnter">_</span>
-        </span>
-        <span id="gotoUnpicker" class="tool" tabindex="0">
-            <span class="fa-icon">eye-open</span>
+        </button>
+        <button type="button" id="gotoUnpicker" class="tool-tile glass" disabled>
+            <span class="fa-icon" aria-hidden="true">eye-open</span>
             <span data-i18n="unpickerTipEnter">_</span>
-        </span>
-        <span id="gotoReport" class="tool enabled" tabindex="0">
-            <span class="fa-icon">comment-alt</span>
+            <small id="customFiltersHint" data-i18n="popupNoCustomFilters" hidden></small>
+        </button>
+        <button type="button" id="gotoReport" class="tool-tile glass">
+            <span class="fa-icon" aria-hidden="true">comment-alt</span>
             <span data-i18n="popupTipReport">_</span>
-        </span>
+        </button>
     </div>
-    <!-- -------- -->
-    <div class="toolRibbon globalTools">
-        <span id="gotoMatchedRules" class="fa-icon tool" tabindex="0" title="Show matched rules">list-alt<span class="caption">Show matched rules</span></span>
-        <span id="gotoDashboard" class="fa-icon tool enabled" tabindex="0" data-i18n-title="popupTipDashboard">cogs<span class="caption" data-i18n="popupTipDashboard"></span></span>
+    <div class="website-note glass">
+        <span class="fa-icon" aria-hidden="true">info-circle</span>
+        <span data-i18n="popupToolsNeedWebsite"></span>
     </div>
 </main>
-<aside>
-    <span class="fa-icon">spinner</span>
-</aside>
 
 <script src="js/theme.js" type="module"></script>
 <script src="js/fa-icons.js" type="module"></script>

@@ -39,6 +39,33 @@
     "message": "Documentation",
     "description": "Link to documentation in About pane"
   },
+  "popupFilteringStrengthLabel": {
+    "message": "Filtering strength"
+  },
+  "popupModeApplying": {
+    "message": "Applying…"
+  },
+  "popupMode0Description": {
+    "message": "Nothing is blocked on this site."
+  },
+  "popupMode1Description": {
+    "message": "Blocks ads and trackers by network request. Needs no access to page content."
+  },
+  "popupMode2Description": {
+    "message": "Also hides leftover ad space and fixes pages, using rules for this site. Recommended."
+  },
+  "popupMode3Description": {
+    "message": "Adds generic hiding rules on top. Most thorough, can slow heavy pages."
+  },
+  "popupNoCustomFilters": {
+    "message": "None yet"
+  },
+  "popupToolsNeedWebsite": {
+    "message": "Page tools work on websites only."
+  },
+  "popupTipMatchedRules": {
+    "message": "Show matched rules"
+  },
   "popupFilteringModeLabel": {
     "message": "filtering mode",
     "description": "Label in the popup panel for the current filtering mode"
@@ -46,6 +73,10 @@
   "popupLocalToolsLabel": {
     "message": "On this website",
     "description": "Label in the popup panel for the local tools section"
+  },
+  "popupFilteringModeChangeError": {
+    "message": "Could not change the filtering mode. Try again.",
+    "description": "Shown in the popup when the requested site filtering mode could not be applied."
   },
   "popupTipReport": {
     "message": "Report an issue",

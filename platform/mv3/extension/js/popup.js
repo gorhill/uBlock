@@ -36,182 +36,175 @@ function renderAdminRules() {
     const { disabledFeatures: forbid = [] } = popupPanelData;
     if ( forbid.length === 0 ) { return; }
     dom.body.dataset.forbid = forbid.join(' ');
+    qs$('#gotoZapper').hidden = forbid.includes('zapper');
+    qs$('#gotoPicker').hidden = qs$('#gotoUnpicker').hidden = forbid.includes('picker');
+    qs$('#gotoReport').hidden = forbid.includes('report');
 }
 
 /******************************************************************************/
 
-const BLOCKING_MODE_MAX = 3;
+const modeControls = qs$('#filteringModes');
+const modeDescription = qs$('#modeDescription');
+const modeTrack = qs$('.strength-track');
+const modeLabels = qs$('.strength-labels');
+const lastMode = 3;
 
-async function setFilteringMode(level, commit = false) {
-    const modeSlider = qs$('.filteringModeSlider');
-    modeSlider.dataset.level = level;
-    if ( qs$('.filteringModeSlider.moving') === null ) {
-        dom.text(
-            '#filteringModeText > span:nth-of-type(1)',
-            i18n$(`filteringMode${level}Name`)
-        );
-    }
-    if ( commit !== true ) { return; }
-    dom.cl.add(dom.body, 'busy');
-    await commitFilteringMode();
-    dom.cl.remove(dom.body, 'busy');
+function moveKnob(level) {
+    modeControls.style.setProperty('--strength-position', `${level / lastMode * 100}%`);
 }
 
-async function commitFilteringMode() {
-    if ( tabURL.hostname === '' ) { return; }
+function renderFilteringMode(level) {
+    popupPanelData.level = level;
+    dom.body.dataset.mode = level;
+    moveKnob(level);
+
+    const name = i18n$(`filteringMode${level}Name`);
+    const locale = i18n$('@@ui_locale').replaceAll('_', '-');
+    const title = name.charAt(0).toLocaleUpperCase(locale || undefined) + name.slice(1);
+    modeControls.setAttribute('aria-valuenow', level);
+    modeControls.setAttribute('aria-valuetext', title);
+    dom.text('#modeName', title);
+    modeDescription.classList.remove('error');
+    modeDescription.textContent = i18n$(`popupMode${level}Description`);
+    for ( const label of modeLabels.children ) {
+        label.classList.toggle('selected', Number(label.dataset.level) === level);
+    }
+    qs$('#gotoPicker').disabled = level === 0;
+    qs$('#gotoUnpicker').disabled = level === 0 || !popupPanelData.hasCustomFilters;
+    qs$('#customFiltersHint').hidden = Boolean(popupPanelData.hasCustomFilters);
+}
+
+function canChangeMode() {
+    return modeControls.hasAttribute('aria-disabled') === false &&
+        modeControls.getAttribute('aria-busy') !== 'true';
+}
+
+async function commitFilteringMode(afterLevel) {
+    if ( canChangeMode() === false ) { return; }
     const targetHostname = tabURL.hostname;
-    const modeSlider = qs$('.filteringModeSlider');
-    const afterLevel = parseInt(modeSlider.dataset.level, 10);
-    const beforeLevel = parseInt(modeSlider.dataset.levelBefore, 10);
-    if ( afterLevel > 1 ) {
-        if ( beforeLevel <= 1 ) {
-            sendMessage({
-                what: 'setPendingFilteringMode',
-                tabId: currentTab.id,
-                url: tabURL.href,
-                hostname: targetHostname,
-                beforeLevel,
-                afterLevel,
-            });
-        }
-        let granted = false;
-        try {
-            granted = await browser.permissions.request({
+    const beforeLevel = popupPanelData.level;
+    modeControls.classList.add('animating');
+    if ( afterLevel === beforeLevel ) {
+        moveKnob(beforeLevel);
+        return;
+    }
+
+    moveKnob(afterLevel);
+    modeControls.setAttribute('aria-busy', 'true');
+    dom.text('#modeName', i18n$('popupModeApplying'));
+    modeDescription.classList.remove('error');
+    modeDescription.textContent = i18n$(`popupMode${beforeLevel}Description`);
+    let actualLevel = beforeLevel;
+    let failed = true;
+    try {
+        if ( afterLevel > 1 ) {
+            if ( beforeLevel <= 1 ) {
+                sendMessage({
+                    what: 'setPendingFilteringMode',
+                    tabId: currentTab.id,
+                    url: tabURL.href,
+                    hostname: targetHostname,
+                    beforeLevel,
+                    afterLevel,
+                });
+            }
+            const granted = await browser.permissions.request({
                 origins: [ `*://*.${targetHostname}/*` ],
             });
-        } catch {
+            if ( granted !== true ) { return; }
         }
-        if ( granted !== true ) {
-            setFilteringMode(beforeLevel);
-            return;
+
+        const response = await sendMessage({
+            what: 'setFilteringMode',
+            hostname: targetHostname,
+            level: afterLevel,
+        });
+        if ( Number.isInteger(response) === false || response < 0 || response > lastMode ) { return; }
+        actualLevel = response;
+        failed = actualLevel !== afterLevel;
+        if ( actualLevel !== beforeLevel && popupPanelData.autoReload ) {
+            const justReload = tabURL.href === currentTab.url;
+            self.setTimeout(( ) => {
+                if ( justReload ) {
+                    browser.tabs.reload(currentTab.id);
+                } else {
+                    browser.tabs.update(currentTab.id, { url: tabURL.href });
+                }
+            }, 437);
         }
-    }
-    dom.text(
-        '#filteringModeText > span:nth-of-type(1)',
-        i18n$(`filteringMode${afterLevel}Name`)
-    );
-    const actualLevel = await sendMessage({
-        what: 'setFilteringMode',
-        hostname: targetHostname,
-        level: afterLevel,
-    });
-    if ( actualLevel !== afterLevel ) {
-        setFilteringMode(actualLevel);
-    }
-    if ( actualLevel !== beforeLevel && popupPanelData.autoReload ) {
-        const justReload = tabURL.href === currentTab.url;
-        self.setTimeout(( ) => {
-            if ( justReload ) {
-                browser.tabs.reload(currentTab.id);
-            } else {
-                browser.tabs.update(currentTab.id, { url: tabURL.href });
-            }
-        }, 437);
+    } catch {
+    } finally {
+        renderFilteringMode(actualLevel);
+        if ( failed ) {
+            modeDescription.classList.add('error');
+            modeDescription.textContent = i18n$('popupFilteringModeChangeError');
+        }
+        modeControls.removeAttribute('aria-busy');
     }
 }
 
-{
-    let mx0 = 0;
-    let mx1 = 0;
-    let l0 = 0;
-    let lMax = 0;
-    let timer;
+let draggingPointer;
 
-    const move = ( ) => {
-        timer = undefined;
-        const l1 = Math.min(Math.max(l0 + mx1 - mx0, 0), lMax);
-        let level = Math.floor(l1 * BLOCKING_MODE_MAX / lMax);
-        if ( qs$('body[dir="rtl"]') !== null ) {
-            level = 3 - level;
-        }
-        const modeSlider = qs$('.filteringModeSlider');
-        if ( `${level}` === modeSlider.dataset.level ) { return; }
-        dom.text(
-            '#filteringModeText > span:nth-of-type(2)',
-            i18n$(`filteringMode${level}Name`)
-        );
-        setFilteringMode(level);
-    };
+dom.on('.strength-card', 'click', '[data-level]', ev => {
+    if ( draggingPointer !== undefined ) { return; }
+    // Pointer release already handles track clicks, including the stop targets.
+    if ( modeControls.contains(ev.target) && ev.detail !== 0 ) { return; }
+    commitFilteringMode(Number(ev.target.dataset.level));
+});
 
-    const moveAsync = ev => {
-        if ( timer !== undefined ) { return; }
-        mx1 = ev.pageX;
-        timer = self.requestAnimationFrame(move);
-    };
-
-    const stop = ev => {
-        if ( ev.button !== 0 ) { return; }
-        const modeSlider = qs$('.filteringModeSlider');
-        if ( dom.cl.has(modeSlider, 'moving') === false ) { return; }
-        dom.cl.remove(modeSlider, 'moving');
-        self.removeEventListener('mousemove', moveAsync, { capture: true });
-        self.removeEventListener('mouseup', stop, { capture: true });
-        dom.text('#filteringModeText > span:nth-of-type(2)', '');
-        commitFilteringMode();
-        ev.stopPropagation();
-        ev.preventDefault();
-        if ( timer !== undefined ) {
-            self.cancelAnimationFrame(timer);
-            timer = undefined;
-        }
-    };
-
-    const startSliding = ev => {
-        if ( ev.button !== 0 ) { return; }
-        const modeButton = qs$('.filteringModeButton');
-        if ( ev.currentTarget !== modeButton ) { return; }
-        const modeSlider = qs$('.filteringModeSlider');
-        if ( dom.cl.has(modeSlider, 'moving') ) { return; }
-        modeSlider.dataset.levelBefore = modeSlider.dataset.level;
-        mx0 = ev.pageX;
-        const buttonRect = modeButton.getBoundingClientRect();
-        l0 = buttonRect.left + buttonRect.width / 2;
-        const sliderRect = modeSlider.getBoundingClientRect();
-        lMax = sliderRect.width - buttonRect.width ;
-        dom.cl.add(modeSlider, 'moving');
-        self.addEventListener('mousemove', moveAsync, { capture: true });
-        self.addEventListener('mouseup', stop, { capture: true });
-        ev.stopPropagation();
-        ev.preventDefault();
-    };
-
-    dom.on('.filteringModeButton', 'mousedown', startSliding);
-}
-
-dom.on(
-    '.filteringModeSlider',
-    'click',
-    '.filteringModeSlider span[data-level]',
-    ev => {
-        const modeSlider = qs$('.filteringModeSlider');
-        modeSlider.dataset.levelBefore = modeSlider.dataset.level;
-        const span = ev.target;
-        const level = parseInt(span.dataset.level, 10);
-        setFilteringMode(level, true);
+dom.on(modeControls, 'keydown', ev => {
+    const rtl = dom.body.dir === 'rtl';
+    const current = popupPanelData.level;
+    let next;
+    switch ( ev.key ) {
+    case 'ArrowDown': next = current - 1; break;
+    case 'ArrowUp': next = current + 1; break;
+    case 'ArrowLeft': next = current + (rtl ? 1 : -1); break;
+    case 'ArrowRight': next = current + (rtl ? -1 : 1); break;
+    case 'Home': next = 0; break;
+    case 'End': next = lastMode; break;
+    default: return;
     }
-);
+    ev.preventDefault();
+    if ( draggingPointer !== undefined ) { return; }
+    commitFilteringMode(Math.max(0, Math.min(lastMode, next)));
+});
 
-if ( dom.cl.has(dom.html, 'mobile') === false ) {
-    dom.on('.filteringModeSlider',
-        'mouseenter',
-        '.filteringModeSlider span[data-level]',
-        ev => {
-            const span = ev.target;
-            const level = parseInt(span.dataset.level, 10);
-            dom.text('#filteringModeText > span:nth-of-type(2)',
-                i18n$(`filteringMode${level}Name`)
-            );
-        }
-    );
-
-    dom.on('.filteringModeSlider',
-        'mouseleave',
-        '.filteringModeSlider span[data-level]',
-        ( ) => {
-            dom.text('#filteringModeText > span:nth-of-type(2)', '');
-        }
-    );
+function levelAtPointer(ev) {
+    const { left, right, width } = modeTrack.getBoundingClientRect();
+    const distance = dom.body.dir === 'rtl' ? right - ev.clientX : ev.clientX - left;
+    return Math.max(0, Math.min(1, distance / width)) * lastMode;
 }
+
+dom.on(modeControls, 'pointerdown', ev => {
+    if ( ev.button !== 0 || ev.isPrimary === false ) { return; }
+    if ( draggingPointer !== undefined || canChangeMode() === false ) { return; }
+    modeControls.focus();
+    modeControls.setPointerCapture(ev.pointerId);
+    draggingPointer = ev.pointerId;
+    modeControls.classList.add('dragging');
+    moveKnob(levelAtPointer(ev));
+});
+
+dom.on(modeControls, 'pointermove', ev => {
+    if ( ev.pointerId !== draggingPointer ) { return; }
+    moveKnob(levelAtPointer(ev));
+});
+
+function endDrag(ev) {
+    if ( ev.pointerId !== draggingPointer ) { return; }
+    draggingPointer = undefined;
+    modeControls.classList.remove('dragging');
+    if ( ev.type === 'pointerup' ) {
+        commitFilteringMode(Math.round(levelAtPointer(ev)));
+    } else {
+        moveKnob(popupPanelData.level);
+    }
+}
+
+dom.on(modeControls, 'pointerup', endDrag);
+dom.on(modeControls, 'pointercancel', endDrag);
+dom.on(modeControls, 'lostpointercapture', endDrag);
 
 /******************************************************************************/
 
@@ -327,11 +320,22 @@ async function init() {
 
     renderAdminRules();
 
-    setFilteringMode(popupPanelData.level);
+    renderFilteringMode(popupPanelData.level);
+    if ( popupPanelData.disabledFeatures?.includes('filteringMode') !== true ) {
+        modeControls.removeAttribute('aria-disabled');
+    }
 
-    dom.text('#hostname', punycode.toUnicode(tabURL.hostname));
+    const hostname = punycode.toUnicode(tabURL.hostname);
+    const hostnameNode = qs$('#hostname');
+    hostnameNode.title = hostname;
+    const characters = Array.from(hostname);
+    const truncated = characters.length > 30;
+    hostnameNode.toggleAttribute('data-truncated', truncated);
+    hostnameNode.firstElementChild.textContent = truncated
+        ? `\u2026${characters.slice(-29).join('')}`
+        : hostname;
 
-    dom.cl.toggle('#gotoMatchedRules', 'enabled',
+    qs$('#gotoMatchedRules').disabled = !(
         popupPanelData.isSideloaded === true &&
         popupPanelData.developerMode &&
         typeof currentTab.id === 'number' &&
@@ -341,22 +345,18 @@ async function init() {
     const isHTTP = url.protocol === 'http:' || url.protocol === 'https:';
     dom.cl.toggle(dom.root, 'isHTTP', isHTTP);
 
-    dom.cl.toggle('#gotoUnpicker', 'enabled', popupPanelData.hasCustomFilters);
-
     return true;
 }
 
 async function tryInit() {
     try {
-        const status = await init();
-        if ( status === false ) {
-            dom.cl.add(dom.body, 'nodata');
-            dom.text('#hostname', i18n$('popupNoWebsite'));
-        }
+        if ( await init() ) { return; }
     } catch {
     } finally {
-        dom.cl.remove(dom.body, 'loading', 'busy');
+        dom.cl.remove(dom.body, 'loading');
     }
+    dom.text('#hostname > bdi', i18n$('popupNoWebsite'));
+    modeControls.setAttribute('aria-valuetext', i18n$('popupNoWebsite'));
 }
 
 tryInit();
