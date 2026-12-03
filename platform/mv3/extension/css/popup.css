@@ -80,7 +80,7 @@ main button:focus-visible,
 .popup-header > img {
     flex: none;
 }
-#hostname {
+#popupName {
     flex: 1;
     font-size: 1.2em;
     font-weight: 600;
@@ -89,14 +89,6 @@ main button:focus-visible,
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-}
-#hostname[data-truncated] {
-    direction: rtl;
-}
-body.loading #hostname {
-    background-color: var(--track);
-    border-radius: 6px;
-    block-size: .9em;
 }
 body[data-mode="0"] .popup-header > img,
 body[data-mode="0"] .strength-knob img {

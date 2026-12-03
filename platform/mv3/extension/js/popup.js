@@ -325,15 +325,7 @@ async function init() {
         modeControls.removeAttribute('aria-disabled');
     }
 
-    const hostname = punycode.toUnicode(tabURL.hostname);
-    const hostnameNode = qs$('#hostname');
-    hostnameNode.title = hostname;
-    const characters = Array.from(hostname);
-    const truncated = characters.length > 30;
-    hostnameNode.toggleAttribute('data-truncated', truncated);
-    hostnameNode.firstElementChild.textContent = truncated
-        ? `\u2026${characters.slice(-29).join('')}`
-        : hostname;
+    qs$('#popupName').title = punycode.toUnicode(tabURL.hostname);
 
     qs$('#gotoMatchedRules').disabled = !(
         popupPanelData.isSideloaded === true &&
@@ -355,7 +347,7 @@ async function tryInit() {
     } finally {
         dom.cl.remove(dom.body, 'loading');
     }
-    dom.text('#hostname > bdi', i18n$('popupNoWebsite'));
+    qs$('#popupName').title = i18n$('popupNoWebsite');
     modeControls.setAttribute('aria-valuetext', i18n$('popupNoWebsite'));
 }
 
