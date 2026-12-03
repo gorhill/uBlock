@@ -4684,7 +4684,7 @@ export class StaticNetFilteringEngine {
         this.destHNTrieContainer.optimize();
     }
 
-    toSelfie() {
+    async toSelfie() {
         this.optimize(0);
         this.bidiTrie.optimize();
         this.origHNTrieContainer.optimize();
@@ -4695,9 +4695,9 @@ export class StaticNetFilteringEngine {
             discardedCount: this.discardedCount,
             bitsToBucket: this.bitsToBucket,
             urlTokenizer: this.urlTokenizer.toSelfie(),
-            destHNTrieContainer: this.destHNTrieContainer.toSelfie(),
-            origHNTrieContainer: this.origHNTrieContainer.toSelfie(),
-            bidiTrie: this.bidiTrie.toSelfie(),
+            destHNTrieContainer: await this.destHNTrieContainer.toSelfie(),
+            origHNTrieContainer: await this.origHNTrieContainer.toSelfie(),
+            bidiTrie: await this.bidiTrie.toSelfie(),
             filterData: this.filterData.subarray(0, this.filterDataWritePtr),
             filterRefs: this.filterRefs.slice(),
         };
@@ -4707,7 +4707,7 @@ export class StaticNetFilteringEngine {
         return this.toSelfie();
     }
 
-    fromSelfie(selfie) {
+    async fromSelfie(selfie) {
         if ( typeof selfie !== 'object' || selfie === null ) { return; }
         if ( selfie.version !== this.selfieVersion ) { return false; }
 
@@ -4716,12 +4716,12 @@ export class StaticNetFilteringEngine {
         if ( selfie.filterData instanceof Int32Array === false ) { return false; }
         if ( Array.isArray(selfie.filterRefs) === false ) { return false; }
         /* IMPORTANT */ initEngineRegisters(this);
-        const results = [
+        const results = await Promise.all([
             this.destHNTrieContainer.fromSelfie(selfie.destHNTrieContainer),
             this.origHNTrieContainer.fromSelfie(selfie.origHNTrieContainer),
             this.bidiTrie.fromSelfie(selfie.bidiTrie),
-        ];
-        if ( results.slice(1).every(v => v === true) === false ) { return false; }
+        ]);
+        if ( results.some(v => v !== true) ) { return false; }
         this.filterData = $filterData = selfie.filterData;
         this.filterDataWritePtr = selfie.filterData.length;
         copyArrayContent(selfie.filterRefs, this.filterRefs);

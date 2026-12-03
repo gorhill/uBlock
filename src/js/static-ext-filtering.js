@@ -142,7 +142,7 @@ staticExtFilteringEngine.fromCompiledContent = function(reader, options) {
     htmlFilteringEngine.fromCompiledContent(reader, options);
 };
 
-staticExtFilteringEngine.toSelfie = function() {
+staticExtFilteringEngine.toSelfie = async function() {
     return {
         cosmetic: cosmeticFilteringEngine.toSelfie(),
         scriptlets: scriptletFilteringEngine.toSelfie(),

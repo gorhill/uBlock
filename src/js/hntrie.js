@@ -119,15 +119,10 @@ const CHAR1_SLOT  = TRIE0_SLOT + 3;         //  67 / 268
 const TRIE0_START = TRIE0_SLOT + 4 << 2;    //       272
 
 const roundToPageSize = v => (v + PAGE_SIZE-1) & ~(PAGE_SIZE-1);
-
-// http://www.cse.yorku.ca/~oz/hash.html#djb2
-const i32Checksum = (buf32) => {
-    const n = buf32.length;
-    let hash = 177573 ^ n;
-    for ( let i = 0; i < n; i++ ) {
-        hash = (hash << 5) + hash ^ buf32[i];
-    }
-    return hash;
+const getChecksumAsync = async buf32 => {
+    const hashbuf = await self.crypto.subtle.digest('SHA-1', buf32);
+    const uint32s = new Uint32Array(hashbuf);
+    return uint32s[0];
 };
 
 export class HNTrieContainer {
@@ -458,19 +453,20 @@ export class HNTrieContainer {
         };
     }
 
-    toSelfie() {
+    async toSelfie() {
         const buf32 = this.buf32.subarray(0, this.buf32[CHAR1_SLOT] + 3 >>> 2);
-        return { buf32, checksum: i32Checksum(buf32) };
+        const checksum = await getChecksumAsync(buf32);
+        return { buf32, checksum };
     }
 
-    fromSelfie(selfie) {
+    async fromSelfie(selfie) {
         if ( typeof selfie !== 'object' || selfie === null ) { return false; }
         if ( selfie.buf32 instanceof Uint32Array === false ) { return false; }
-        if ( selfie.checksum !== i32Checksum(selfie.buf32) ) { return false; }
-        this.needle = '';
         let byteLength = selfie.buf32.length << 2;
         if ( byteLength === 0 ) { return false; }
         byteLength = roundToPageSize(byteLength);
+        const checksum = await getChecksumAsync(selfie.buf32);
+        if ( selfie.checksum !== checksum ) { return false; }
         if ( this.wasmMemory !== null ) {
             const pageCountBefore = this.buf.length >>> 16;
             const pageCountAfter = byteLength >>> 16;
@@ -484,6 +480,7 @@ export class HNTrieContainer {
             this.buf32 = selfie.buf32;
             this.buf = new Uint8Array(this.buf32.buffer);
         }
+        this.needle = '';
         // https://github.com/uBlockOrigin/uBlock-issues/issues/2925
         this.buf[255] = 0;
         return true;

@@ -1288,11 +1288,11 @@ onBroadcast(msg => {
                 magic: µb.systemSettings.selfieMagic,
                 availableFilterLists: µb.availableFilterLists,
             }),
-            io.toCache('selfie/staticExtFilteringEngine',
-                staticExtFilteringEngine.toSelfie()
+            staticExtFilteringEngine.toSelfie().then(selfie =>
+                io.toCache('selfie/staticExtFilteringEngine', selfie)
             ),
-            io.toCache('selfie/staticNetFilteringEngine',
-                µb.staticNetFilteringEngine.toSelfie()
+            µb.staticNetFilteringEngine.toSelfie().then(selfie =>
+                io.toCache('selfie/staticNetFilteringEngine', selfie)
             ),
         ]);
         µb.selfieIsInvalid = false;

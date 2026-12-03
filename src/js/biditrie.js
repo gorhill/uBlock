@@ -123,15 +123,10 @@ const BCELL_EXTRA_MAX = 0x00FFFFFF;
 
 const toSegmentInfo = (aL, l, r) => ((r - l) << 24) | (aL + l);
 const roundToPageSize = v => (v + PAGE_SIZE-1) & ~(PAGE_SIZE-1);
-
-// http://www.cse.yorku.ca/~oz/hash.html#djb2
-const i32Checksum = (buf32) => {
-    const n = buf32.length;
-    let hash = 177573 ^ n;
-    for ( let i = 0; i < n; i++ ) {
-        hash = (hash << 5) + hash ^ buf32[i];
-    }
-    return hash;
+const getChecksumAsync = async buf32 => {
+    const hashbuf = await self.crypto.subtle.digest('SHA-1', buf32);
+    const uint32s = new Uint32Array(hashbuf);
+    return uint32s[0];
 };
 
 export class BidiTrieContainer {
@@ -575,22 +570,20 @@ export class BidiTrieContainer {
         this.shrinkBuf();
     }
 
-    toSelfie() {
+    async toSelfie() {
         const buf32 = this.buf32.subarray(0, this.buf32[CHAR1_SLOT] + 3 >>> 2);
-        return {
-            version: VERSION,
-            buf32,
-            checksum: i32Checksum(buf32),
-        };
+        const checksum = await getChecksumAsync(buf32);
+        return { version: VERSION, buf32, checksum };
     }
 
-    fromSelfie(selfie) {
+    async fromSelfie(selfie) {
         if ( typeof selfie !== 'object' || selfie === null ) { return false; }
         if ( selfie.version !== VERSION ) { return false; }
         if ( selfie.buf32 instanceof Uint32Array === false ) { return false; }
-        if ( selfie.checksum !== i32Checksum(selfie.buf32) ) { return false; }
         const byteLength = selfie.buf32.length << 2;
         if ( byteLength === 0 ) { return false; }
+        const checksum = await getChecksumAsync(selfie.buf32);
+        if ( selfie.checksum !== checksum ) { return false; }
         this.reallocateBuf(byteLength);
         this.buf32.set(selfie.buf32);
         return true;
