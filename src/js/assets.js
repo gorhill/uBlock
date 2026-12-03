@@ -1342,9 +1342,9 @@ async function diffUpdater() {
         };
         ubolog('Diff updater: post message { what: "start" }');
         worker.postMessage({ what: 'start' });
-        vAPI.defer.once(5000).then(( ) => {
+        vAPI.defer.once(15000).then(( ) => {
             if ( workerIsAlive ) { return; }
-            terminate('Diff updater: worker not responding');
+            terminate('worker not responding');
         });
     } catch (reason) {
         ubolog(`Diff updater: cycle aborted because ${reason}`);
