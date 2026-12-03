@@ -144,7 +144,6 @@ vAPI.Net = class {
 
     setBeforeRequestListener(listener, details = {}) {
         this.#beforeRequestListener = listener;
-        vAPI.setDefaultIcon('', null);
         this.unsuspend(details);
     }
 

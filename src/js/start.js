@@ -389,6 +389,7 @@ function createDefaultProps() {
         }
     }
     webRequest.start({ discard: suspended !== true });
+    vAPI.setDefaultIcon('', '');
 
     // Force an update of the context menu according to the currently
     // active tab.
