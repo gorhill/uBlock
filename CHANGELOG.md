@@ -1,3 +1,4 @@
+- [Use built-in methods to compute checksums](https://github.com/gorhill/uBlock/commit/586d9510b1)
 - [Add ability to create multiple instances of static network filtering engine](https://github.com/gorhill/uBlock/commit/8cb80e47ca)
 - [[scriptlets] Fix packaging unused functions in generated content scripts](https://github.com/gorhill/uBlock/commit/3ca43cae85)
 - [[diff updater] Terminate if worker is not responding](https://github.com/gorhill/uBlock/commit/a9f52eed1f)
