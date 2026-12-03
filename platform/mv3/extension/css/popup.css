@@ -80,15 +80,22 @@ main button:focus-visible,
 .popup-header > img {
     flex: none;
 }
-#popupName {
+.popup-identity {
     flex: 1;
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+}
+#popupName {
+    display: block;
     font-size: 1.2em;
     font-weight: 600;
     line-height: 1.2;
-    min-inline-size: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+}
+#popupHostname {
+    color: var(--popup-ink2);
+    display: block;
+    font-size: 12px;
+    margin-block-start: 3px;
 }
 body[data-mode="0"] .popup-header > img,
 body[data-mode="0"] .strength-knob img {
@@ -263,6 +270,13 @@ main .header-action {
     display: grid;
     gap: 8px;
     grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.tool-grid:has(#gotoZapper[hidden]):has(#gotoReport[hidden]) {
+    grid-template-columns: minmax(0, 1fr);
+}
+#gotoPicker,
+#gotoUnpicker {
+    grid-column: -2;
 }
 main .tool-tile {
     align-content: start;

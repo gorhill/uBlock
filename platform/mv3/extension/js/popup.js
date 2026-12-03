@@ -310,6 +310,8 @@ async function init() {
     if ( url.hostname === '' ) { return false; }
     if ( /^https?:/.test(url.protocol) === false ) { return false; }
 
+    dom.text('#popupHostname', punycode.toUnicode(tabURL.hostname));
+
     const response = await sendMessage({
         what: 'popupPanelData',
         origin: url.origin,
@@ -324,8 +326,6 @@ async function init() {
     if ( popupPanelData.disabledFeatures?.includes('filteringMode') !== true ) {
         modeControls.removeAttribute('aria-disabled');
     }
-
-    qs$('#popupName').title = punycode.toUnicode(tabURL.hostname);
 
     qs$('#gotoMatchedRules').disabled = !(
         popupPanelData.isSideloaded === true &&
@@ -347,7 +347,10 @@ async function tryInit() {
     } finally {
         dom.cl.remove(dom.body, 'loading');
     }
-    qs$('#popupName').title = i18n$('popupNoWebsite');
+    const hostname = qs$('#popupHostname');
+    if ( hostname.textContent === '' ) {
+        hostname.textContent = i18n$('popupNoWebsite');
+    }
     modeControls.setAttribute('aria-valuetext', i18n$('popupNoWebsite'));
 }
 

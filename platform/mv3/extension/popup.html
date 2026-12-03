@@ -17,7 +17,10 @@
 <main>
     <header class="popup-header">
         <img src="img/icon_64.png" alt="" width="26" height="26">
-        <strong id="popupName" data-i18n="extName"></strong>
+        <div class="popup-identity">
+            <strong id="popupName" data-i18n="extName"></strong>
+            <bdi id="popupHostname"></bdi>
+        </div>
         <button type="button" id="gotoMatchedRules" class="header-action glass" aria-label="popupTipMatchedRules" data-i18n-title="popupTipMatchedRules" disabled>
             <span class="fa-icon" aria-hidden="true">list-alt</span>
         </button>
@@ -30,7 +33,7 @@
             <span id="filteringModeLabel" data-i18n="popupFilteringStrengthLabel"></span>
             <strong id="modeName"></strong>
         </div>
-        <div id="filteringModes" role="slider" tabindex="0" aria-labelledby="filteringModeLabel" aria-describedby="modeName" aria-valuemin="0" aria-valuemax="3" aria-valuenow="0" aria-disabled="true">
+        <div id="filteringModes" role="slider" tabindex="0" aria-labelledby="filteringModeLabel" aria-describedby="popupHostname modeName" aria-valuemin="0" aria-valuemax="3" aria-valuenow="0" aria-disabled="true">
             <div class="strength-track" aria-hidden="true">
                 <span class="strength-rail"></span><span class="strength-fill"></span>
                 <span class="strength-stop" data-level="0" data-i18n="filteringMode0Name"></span>
@@ -57,14 +60,14 @@
             <span class="fa-icon" aria-hidden="true">eye-slash</span>
             <span data-i18n="pickerTipEnter">_</span>
         </button>
+        <button type="button" id="gotoReport" class="tool-tile glass">
+            <span class="fa-icon" aria-hidden="true">comment-alt</span>
+            <span data-i18n="popupTipReport">_</span>
+        </button>
         <button type="button" id="gotoUnpicker" class="tool-tile glass" disabled>
             <span class="fa-icon" aria-hidden="true">eye-open</span>
             <span data-i18n="unpickerTipEnter">_</span>
             <small id="customFiltersHint" data-i18n="popupNoCustomFilters" hidden></small>
-        </button>
-        <button type="button" id="gotoReport" class="tool-tile glass">
-            <span class="fa-icon" aria-hidden="true">comment-alt</span>
-            <span data-i18n="popupTipReport">_</span>
         </button>
     </div>
     <div class="website-note glass">

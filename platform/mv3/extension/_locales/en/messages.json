@@ -49,13 +49,13 @@
     "message": "Nothing is blocked on this site."
   },
   "popupMode1Description": {
-    "message": "Blocks ads and trackers by network request. Needs no access to page content."
+    "message": "Blocks unwanted network requests without access to page content."
   },
   "popupMode2Description": {
-    "message": "Also hides leftover ad space and fixes pages, using rules for this site. Recommended."
+    "message": "Uses site-specific filters to hide unwanted page elements and counter measures that interfere with content blocking."
   },
   "popupMode3Description": {
-    "message": "Adds generic hiding rules on top. Most thorough, can slow heavy pages."
+    "message": "Also uses generic cosmetic filters across all sites to hide more unwanted elements and placeholders. Can use more CPU and memory."
   },
   "popupNoCustomFilters": {
     "message": "None yet"
