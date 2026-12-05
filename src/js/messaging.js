@@ -1793,12 +1793,8 @@ function logCosmeticFilters(tabId, details) {
 }
 
 function logCSPViolations(pageStore, request) {
-    if ( logger.enabled === false || pageStore === null ) {
-        return false;
-    }
-    if ( request.violations.length === 0 ) {
-        return true;
-    }
+    if ( pageStore === null ) { return false; }
+    if ( request.violations.length === 0 ) { return false; }
 
     const fctxt = µb.filteringContext.duplicate();
     fctxt.fromTabId(pageStore.tabId)
@@ -1829,6 +1825,7 @@ function logCSPViolations(pageStore, request) {
         fctxt.filter = undefined;
         if ( pageStore.filterScripting(fctxt, false) === 1 ) {
             cspData.set(µb.hiddenSettings.noScriptingCSP, fctxt.filter);
+            pageStore.journalAddRequest(fctxt, 1);
         }
     
         fctxt.type = 'inline-font';

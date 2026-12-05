@@ -302,7 +302,7 @@ vAPI.SafeAnimationFrame = class {
 
     // We need to call at least once to find out whether we really need to
     // listen to CSP violations.
-    sendAsync();
+    document.addEventListener('DOMContentLoaded', sendAsync, { once: true });
 }
 
 /******************************************************************************/
