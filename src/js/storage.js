@@ -917,10 +917,11 @@ onBroadcast(msg => {
 
     const snfeNew = new StaticNetFilteringEngine();
     await snfeNew.init();
+    ubolog(`loadFilterLists() New static network filtering engine instance created at ${elapsed()}`);
     staticExtFilteringEngine.reset();
     µb.selfieManager.destroy({ suspend: true });
     staticFilteringReverseLookup.resetLists();
-    ubolog(`loadFilterLists() All filters removed at ${elapsed()}`);
+    ubolog(`loadFilterLists() All static extended filters removed at ${elapsed()}`);
 
     const loadedListKeys = [];
     const applyCompiledFilters = (assetKey, compiled) => {
@@ -964,10 +965,12 @@ onBroadcast(msg => {
         }
     }
     await Promise.all(toLoad);
-    ubolog(`loadFilterLists() All filters in memory at ${elapsed()}`);
+    ubolog(`loadFilterLists() All compiled filters in memory at ${elapsed()}`);
 
+    snfeNew.freeze();
     µb.staticNetFilteringEngine = snfeNew;
-    µb.staticNetFilteringEngine.freeze();
+    ubolog(`loadFilterLists() New static network filtering engine instance used at ${elapsed()}`);
+
     staticExtFilteringEngine.freeze();
     redirectEngine.freeze();
     filteringBehaviorChanged();
