@@ -140,31 +140,14 @@ const reNodeParser = /^\s*(- )?(?:([^:]+):( \S.*)?|(\S.*))$/;
 /******************************************************************************/
 
 export function modesFromText(text, justbad = false) {
-    const lines = [ ...text.split(/\n\r|\r\n|\n|\r/) ];
-    const indices = [];
-    for ( let i = 0; i < lines.length; i++ ) {
-        const line = lines[i].trimEnd();
-        if ( line.trim().startsWith('#') ) { continue; }
-        indices.push(i);
-    }
-    // Discard leading empty lines
-    while ( indices.length !== 0 ) {
-        const s = lines[indices[0]].trim();
-        if ( s.length !== 0 ) { break; }
-        indices.shift();
-    }
-    // Discard trailing empty lines
-    while ( indices.length !== 0 ) {
-        const s = lines[indices.at(-1)].trim();
-        if ( s.length !== 0 ) { break; }
-        indices.pop();
-    }
+    const lines = text.split(/\n\r|\r\n|\n|\r/);
     // Parse
     const modes = {};
     const bad = [];
     const scope = [];
-    for ( const i of indices ) {
-        const line = lines[i];
+    for ( let i = 0; i < lines.length; i++ ) {
+        const line = lines[i].trimEnd();
+        if ( line === '' || line.trimStart().startsWith('#') ) { continue; }
         const depth = depthFromIndent(line);
         if ( depth < 0 ) {
             bad.push(i);
@@ -177,9 +160,8 @@ export function modesFromText(text, justbad = false) {
             bad.push(i);
         }
     }
-    if ( justbad ) {
-        return bad.length !== 0 ? { bad } : { };
-    }
+    if ( bad.length !== 0 ) { return { bad }; }
+    if ( justbad ) { return {}; }
     // Ensure all modes are present, and that one mode is the default one
     const seen = new Map();
     let defaultMode = '';
