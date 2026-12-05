@@ -74,14 +74,7 @@ function topFrameRulesMatcher(rules) {
         } catch {
         }
     }
-    const hostname = topurl.hostname;
-    let pos = 0;
-    do {
-        const value = rules.get(hostname.slice(pos));
-        if ( typeof value === 'boolean' ) { return value; }
-        pos = hostname.indexOf('.', pos) + 1;
-    } while ( pos !== 0 );
-    return rules.get('*') === true;
+    return rules.has(topurl.hostname);
 }
 
 function initCommChannel(name) {
@@ -251,7 +244,7 @@ export class ScriptletFilteringEngineEx extends ScriptletFilteringEngine {
             if ( topFrameRules?.length ) {
                 earlyBailoutCode.push(
                     topFrameRulesMatcher.toString(),
-                    `if ( topFrameRulesMatcher(new Map(${JSON.stringify(topFrameRules)})) ) { return; }`,
+                    `if ( topFrameRulesMatcher(new Set(${JSON.stringify(topFrameRules)})) ) { return; }`,
                 );
             }
         }

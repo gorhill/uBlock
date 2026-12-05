@@ -462,12 +462,13 @@ class DynamicHostRuleFiltering {
         const out = [];
         const bitoffset = typeBitOffsets['*'];
         for ( const [ srcdes, bits ] of this.rules ) {
+            const value = (bits >>> bitoffset) & 0b11;
+            if ( value !== 0b10 ) { continue; }
             const match = /^(\S+) (\S+)/.exec(srcdes);
             if ( match === null ) { continue; }
-            if ( match[1] !== match[2] && match[2] !== '*' ) { continue; }
-            const value = (bits >>> bitoffset) & 0b11;
-            if  ( value === 0 ) { continue; }
-            out.push([ match[1], value === 2 ]);
+            const [ , src, des ] = match;
+            if ( src === '*' || src !== des ) { continue; }
+            out.push(src);
         }
         return out;
     }
