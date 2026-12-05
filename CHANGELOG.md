@@ -1,3 +1,5 @@
+- [[no-scripting] Increase block count when inline scripts are blocked](https://github.com/gorhill/uBlock/commit/dc97fe32a8)
+- [Only own 1st-party allow rule can disable scriptlets](https://github.com/gorhill/uBlock/commit/96806cd126)
 - [Use built-in methods to compute checksums](https://github.com/gorhill/uBlock/commit/586d9510b1)
 - [Rewrite toolbar icon-related code](https://github.com/gorhill/uBlock/commit/d2f893efc0)
 - [Add ability to create multiple instances of static network filtering engine](https://github.com/gorhill/uBlock/commit/8cb80e47ca)
