@@ -1,3 +1,4 @@
+- [[css-tree] Update css-tree library to version 3.2.1 (from 2.2.1)](https://github.com/gorhill/uBlock/commit/386fff42e5)
 - [[no-scripting] Increase block count when inline scripts are blocked](https://github.com/gorhill/uBlock/commit/dc97fe32a8)
 - [Only own 1st-party allow rule can disable scriptlets](https://github.com/gorhill/uBlock/commit/96806cd126)
 - [Use built-in methods to compute checksums](https://github.com/gorhill/uBlock/commit/586d9510b1)
