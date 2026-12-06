@@ -2257,7 +2257,7 @@ export class AstFilterParser {
         if ( r1 !== '' ) { return r1; }
         // Rare: Maybe advanced syntax is used
         const match = this.reAdvancedDomainSyntax.exec(raw);
-        if ( match === null ) { return '' };
+        if ( match === null ) { return ''; }
         const isAncestor = match[2] !== undefined;
         if ( isAncestor && (modeBits & DOMAIN_CAN_BE_ANCESTOR) === 0 ) { return ''; }
         const hasPath = match[3] !== undefined;
@@ -3144,7 +3144,7 @@ export function parseReplaceByRegexValue(s) {
     replacement = parser.normalizeArg(replacement, ',');
     const flags = s.slice(parser.separatorEnd);
     if ( pattern === '' ) {
-        return { flags, replacement }
+        return { flags, replacement };
     }
     try {
         return { re: new RegExp(pattern, flags), replacement };
@@ -3661,7 +3661,6 @@ export class ExtSelectorCompiler {
             out.push(`#${data.name}`);
             break;
         case 'Nth': {
-            //if ( data.selector !== null ) { return; }
             if ( data.nth.type === 'AnPlusB' ) {
                 const a = parseInt(data.nth.a, 10) || null;
                 const b = parseInt(data.nth.b, 10) || null;
