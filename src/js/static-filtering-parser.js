@@ -3661,7 +3661,7 @@ export class ExtSelectorCompiler {
             out.push(`#${data.name}`);
             break;
         case 'Nth': {
-            if ( data.selector !== null ) { return; }
+            //if ( data.selector !== null ) { return; }
             if ( data.nth.type === 'AnPlusB' ) {
                 const a = parseInt(data.nth.a, 10) || null;
                 const b = parseInt(data.nth.b, 10) || null;
@@ -3968,7 +3968,7 @@ export class ExtSelectorCompiler {
         return [ 'spath', selector ];
     }
 
-    compileArgumentAst(operator, parts) {
+    compileArgumentAst(operator, parts = []) {
         switch ( operator ) {
         case 'has': {
             let r = this.astCompile(parts, { noaction: true });
@@ -3983,7 +3983,7 @@ export class ExtSelectorCompiler {
         default:
             break;
         }
-        if ( Array.isArray(parts) === false || parts.length === 0 ) { return; }
+        if ( Array.isArray(parts) === false ) { return; }
         const arg = this.astSerialize(parts, false);
         if ( arg === undefined ) { return; }
         switch ( operator ) {
