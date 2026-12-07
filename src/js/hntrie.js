@@ -111,12 +111,14 @@
 */
 
 const PAGE_SIZE   = 65536;
-//                                             i32 /  i8
-const TRIE0_SLOT  = 256 >>> 2;              //  64 / 256
-const TRIE1_SLOT  = TRIE0_SLOT + 1;         //  65 / 260
-const CHAR0_SLOT  = TRIE0_SLOT + 2;         //  66 / 264
-const CHAR1_SLOT  = TRIE0_SLOT + 3;         //  67 / 268
-const TRIE0_START = TRIE0_SLOT + 4 << 2;    //       272
+//                                                 i32 /  i8
+const NEEDLE_U8_SIZE = 256;                     //  64 / 256
+const NEEDLE_U32_SIZE = NEEDLE_U8_SIZE >>> 2;   //  64 / 256
+const TRIE0_SLOT  = NEEDLE_U32_SIZE;            //  64 / 256
+const TRIE1_SLOT  = TRIE0_SLOT + 1;             //  65 / 260
+const CHAR0_SLOT  = TRIE0_SLOT + 2;             //  66 / 264
+const CHAR1_SLOT  = TRIE0_SLOT + 3;             //  67 / 268
+const TRIE0_START = TRIE0_SLOT + 4 << 2;        //       272
 
 const roundToPageSize = v => (v + PAGE_SIZE-1) & ~(PAGE_SIZE-1);
 const getChecksumAsync = async buf32 => {
@@ -455,7 +457,7 @@ export class HNTrieContainer {
 
     async toSelfie() {
         const buf32 = this.buf32.subarray(0, this.buf32[CHAR1_SLOT] + 3 >>> 2);
-        const checksum = await getChecksumAsync(buf32);
+        const checksum = await getChecksumAsync(buf32.subarray(NEEDLE_U32_SIZE));
         return { buf32, checksum };
     }
 
@@ -465,7 +467,7 @@ export class HNTrieContainer {
         let byteLength = selfie.buf32.length << 2;
         if ( byteLength === 0 ) { return false; }
         byteLength = roundToPageSize(byteLength);
-        const checksum = await getChecksumAsync(selfie.buf32);
+        const checksum = await getChecksumAsync(selfie.buf32.subarray(NEEDLE_U32_SIZE));
         if ( selfie.checksum !== checksum ) { return false; }
         if ( this.wasmMemory !== null ) {
             const pageCountBefore = this.buf.length >>> 16;
