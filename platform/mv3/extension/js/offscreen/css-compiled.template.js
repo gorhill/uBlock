@@ -73,7 +73,7 @@ for ( let i = 0, n = regexes.length; i < n; i += 3 ) {
         regexes[i+1] = new RegExp(regexes[i+1]);
     }
     if ( regexes[i+1].test(thisHostname) === false ) { continue; }
-    selectorsFromListIndex(cssSpecificData, regexes[i+2]);
+    selectorsFromListIndex(regexes[i+2]);
 }
 
 const s = [];
@@ -91,12 +91,17 @@ if ( s.length !== 0 ) {
 }
 
 if ( p.length !== 0 ) {
-    await self.ProceduralFiltererAPI;
+    if ( self.ProceduralFiltererAPI instanceof Promise ) {
+        await self.ProceduralFiltererAPI;
+    }
     self.listsProceduralFiltererAPI = new self.ProceduralFiltererAPI();
 
     const declaratives = p.filter(a => a.cssable);
     if ( declaratives.length !== 0 ) {
-        self.listsProceduralFiltererAPI.addDeclaratives(declaratives);
+        self.listsProceduralFiltererAPI.addDeclaratives(
+            declaratives,
+            cssSpecificData.rulesetId === 'sandbox'
+        );
     }
     const procedurals = p.filter(a => !a.cssable);
     if ( procedurals.length !== 0 ) {

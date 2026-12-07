@@ -26,9 +26,13 @@
     self.cssAPI = {
         insert(css, immediate = false) {
             if ( immediate ) {
-                const sheet = new CSSStyleSheet();
-                sheet.replaceSync(css);
-                document.adoptedStyleSheets.push(sheet);
+                try {
+                    const sheet = new CSSStyleSheet();
+                    sheet.replaceSync(css);
+                    document.adoptedStyleSheets.push(sheet);
+                } catch {
+                    // Fall back to the browser's user stylesheet injection.
+                }
             }
             chrome.runtime.sendMessage({
                 what: 'insertCSS',

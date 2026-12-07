@@ -301,7 +301,9 @@ export async function toMv3Data(rulesetid, compiledData) {
             ] = await Promise.all([
                 fetchText('../scripting/css-api.js'),
                 fetchText('../scripting/isolated-api.js'),
-                fetchText('../scripting/css-procedural-api.js'),
+                result.data.selectors.some(a => a.startsWith('{'))
+                    ? fetchText('../scripting/css-procedural-api.js')
+                    : '',
                 fetchText('./css-compiled.template.js'),
             ]);
             const code = [

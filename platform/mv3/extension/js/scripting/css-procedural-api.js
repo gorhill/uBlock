@@ -791,7 +791,7 @@ self.ProceduralFiltererAPI = class {
         await Promise.all(promises);
     }
 
-    addDeclaratives(selectors) {
+    addDeclaratives(selectors, immediate = false) {
         const cssRuleFromProcedural = details => {
             const { tasks, action } = details;
             let mq, selector;
@@ -829,7 +829,7 @@ self.ProceduralFiltererAPI = class {
         const cssSheet = sheetText.join('\n');
         if ( this.cssSheets.has(cssSheet) ) { return; }
         this.cssSheets.add(cssSheet);
-        self.cssAPI.insert(cssSheet);
+        self.cssAPI.insert(cssSheet, immediate);
     }
 
     addProcedurals(selectors) {
