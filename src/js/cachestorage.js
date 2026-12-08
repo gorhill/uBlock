@@ -79,7 +79,21 @@ const cacheStorage = (( ) => {
         });
     };
 
+    // Firefox's storage.local supports structured cloning, so there is no need
+    // to serialize selfies. This matters most in permanent private mode, where
+    // IndexedDB is not available and selfies are loaded from storage.local.
+    const canStoreAsIs = key =>
+        fastCache === 'indexedDB' &&
+        key.startsWith('cache/selfie/') &&
+        vAPI.webextFlavor.soup.has('firefox');
+
     const compress = async (bin, key, data) => {
+        if ( canStoreAsIs(key) ) {
+            // Should Firefox use its legacy JSON backend, a Map is saved as `{}`,
+            // i.e. the selfie will be seen as missing rather than be corrupted.
+            bin[key] = new Map([ [ key, data ] ]);
+            return;
+        }
         const µbhs = µb.hiddenSettings;
         const after = await s14e.serializeAsync(data, {
             compress: µbhs.cacheStorageCompression,
@@ -91,6 +105,10 @@ const cacheStorage = (( ) => {
 
     const decompress = async (bin, key) => {
         const data = bin[key];
+        if ( data instanceof Map ) {
+            bin[key] = data.get(key);
+            return;
+        }
         if ( s14e.isSerialized(data) === false ) { return; }
         const µbhs = µb.hiddenSettings;
         const isLarge = data.length >= µbhs.cacheStorageCompressionThreshold;
