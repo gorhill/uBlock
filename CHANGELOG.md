@@ -1,3 +1,4 @@
+- [[perf] Only collect request headers where `requestheader=` filters can match](https://github.com/gorhill/uBlock/commit/d940598b88) by [@dumbmoron](https://github.com/dumbmoron)
 - [[css-tree] Update css-tree library to version 3.2.1 (from 2.2.1)](https://github.com/gorhill/uBlock/commit/386fff42e5)
 - [[no-scripting] Increase block count when inline scripts are blocked](https://github.com/gorhill/uBlock/commit/dc97fe32a8)
 - [Only own 1st-party allow rule can disable scriptlets](https://github.com/gorhill/uBlock/commit/96806cd126)
@@ -7,7 +8,7 @@
 - [[scriptlets] Fix packaging unused functions in generated content scripts](https://github.com/gorhill/uBlock/commit/3ca43cae85)
 - [[diff updater] Terminate if worker is not responding](https://github.com/gorhill/uBlock/commit/a9f52eed1f)
 - [Refactor network-related code](https://github.com/gorhill/uBlock/commit/045b643dd0)
-- [[shims] Add `fundingchoices-reject.js` and `transcend-reject.js` resources](https://github.com/gorhill/uBlock/commit/32a67660da) by @ryanbr
+- [[shims] Add `fundingchoices-reject.js` and `transcend-reject.js` resources](https://github.com/gorhill/uBlock/commit/32a67660da) by [@ryanbr](https://github.com/ryanbr)
 - [[chromium] Raise minimum supported version to 118](https://github.com/gorhill/uBlock/commit/161b187dc3)
 - [Refactor messaging-related code](https://github.com/gorhill/uBlock/commit/88c8238bb6)
 - [[picker] Improve pairing logic and ensure dependencies are present](https://github.com/gorhill/uBlock/commit/1d70d4a1c6)
@@ -28,7 +29,7 @@
 
 - [[regression] Restore behavior of injecting content scripts at launch](https://github.com/gorhill/uBlock/commit/d793535453)
 - [[regression] Use JSON.stringify() to eliminate undefined values](https://github.com/gorhill/uBlock/commit/75a94edb58)
-- [[shim] Fix recursion in optimizely.js url-change wrapper](https://github.com/gorhill/uBlock/commit/72421a192f) by @ryanbr
+- [[shim] Fix recursion in optimizely.js url-change wrapper](https://github.com/gorhill/uBlock/commit/72421a192f) by [@ryanbr](https://github.com/ryanbr)
 
 ----------
 
@@ -38,7 +39,7 @@
 - [Fix text color of code in `prevent-clipboard-write` scriptlet](https://github.com/gorhill/uBlock/commit/e1aa62030d)
 - [[regression] Fix broken DOM inspector](https://github.com/gorhill/uBlock/commit/3028a92bdb)
 - [Use `structuredClone(...)` instead of `JSON.parse(JSON.stringify(...))`](https://github.com/gorhill/uBlock/commit/2e7c2d4e52)
-- [[shim] Add optimizely.js redirect resource](https://github.com/gorhill/uBlock/commit/e68e05cde0) by @ryanbr
+- [[shim] Add optimizely.js redirect resource](https://github.com/gorhill/uBlock/commit/e68e05cde0) by [@ryanbr](https://github.com/ryanbr)
 
 ----------
 
@@ -125,8 +126,8 @@
 - [Replace List-KR with filterslists-KO](https://github.com/gorhill/uBlock/commit/20d3c5b9d0)
 - [Remove support for `cap_user_stylesheet`](https://github.com/gorhill/uBlock/commit/fb09b0947d)
 - [Improve scriptlets framework](https://github.com/gorhill/uBlock/commit/57ade5f484)
-- [Add `env_brave` preparser token](https://github.com/gorhill/uBlock/commit/0c56103a40) (by @ryanbr)
-- [Add set/unset/given cookie values](https://github.com/gorhill/uBlock/commit/a796fd7daf) (by @ryanbr)
+- [Add `env_brave` preparser token](https://github.com/gorhill/uBlock/commit/0c56103a40) by [@ryanbr](https://github.com/ryanbr)
+- [Add set/unset/given cookie values](https://github.com/gorhill/uBlock/commit/a796fd7daf) by [@ryanbr](https://github.com/ryanbr)
 - [Add procedural operator `content(...)`, to lookup elements inside `template` tags](https://github.com/gorhill/uBlock/commit/25d413803d)
 - [Improve `prevent-clipboard-write` scriptlet](https://github.com/gorhill/uBlock/commit/8a85e04907)
 - [Improve `json-edit` scriptlet](https://github.com/gorhill/uBlock/commit/0fdbfdb2b5)
@@ -206,12 +207,12 @@
 # 1.69.0
 
 - [Add `adthrive` shim](https://github.com/gorhill/uBlock/commit/b8bf0bbab4)
-- [Add `elem.shadowRoot` fallback in `getShadowRoot`](https://github.com/gorhill/uBlock/commit/c8b42ea819) (by @antonok-edm)
+- [Add `elem.shadowRoot` fallback in `getShadowRoot`](https://github.com/gorhill/uBlock/commit/c8b42ea819) by [@antonok-edm](https://github.com/antonok-edm)
 - [Fix merging of uncommitted filters](https://github.com/gorhill/uBlock/commit/c8004c4b02)
 - [Improve `urlskip` implementation](https://github.com/gorhill/uBlock/commit/41ced43f03)
 - [Improve `set-attr`/`trusted-set-attr` scriptlets](https://github.com/gorhill/uBlock/commit/3f3d4768b6)
 - [Improve `trusted-create-html` scriptlet](https://github.com/gorhill/uBlock/commit/3c7eb3497d)
-- [Add Anti-AI Suggestions list](https://github.com/gorhill/uBlock/commit/a0a7a99675) (by @ryanbr)
+- [Add Anti-AI Suggestions list](https://github.com/gorhill/uBlock/commit/a0a7a99675) by [@ryanbr](https://github.com/ryanbr)
 - [Unescape unduly escaped `|` in regex-based domain options](https://github.com/gorhill/uBlock/commit/bb34a4b83b)
 - [Mind id/class changes in generic cosmetic filtering surveyor](https://github.com/gorhill/uBlock/commit/c053361d30)
 - [Fix `specifichide` option](https://github.com/gorhill/uBlock/commit/024019094f)
@@ -360,7 +361,7 @@
 - [Improve `evaldata-prune` scriptlet](https://github.com/gorhill/uBlock/commit/9bb1a2baaf)
 - [Comply with Mozilla's "User Consent and Control"](https://github.com/gorhill/uBlock/commit/344539d793)
 - [Improve `noeval-if` scriptlet](https://github.com/gorhill/uBlock/commit/0df7faffac)
-- [Add "closed","next", "mandatory", "agree/disagree" values to `set-cookie` scriptlet](https://github.com/gorhill/uBlock/commit/35a47d674b) (by @ryanbr)
+- [Add "closed","next", "mandatory", "agree/disagree" values to `set-cookie` scriptlet](https://github.com/gorhill/uBlock/commit/35a47d674b) by [@ryanbr](https://github.com/ryanbr)
 - [Add `decline` value to `set-cookie` scriptlet](https://github.com/gorhill/uBlock/commit/4b12247da1)
 - [Improve `abort-on-stack-trace` scriptlet](https://github.com/gorhill/uBlock/commit/b617926c1c)
 - [Improve `href-sanitizer` scriptlet](https://github.com/gorhill/uBlock/commit/551c6bc6eb)
@@ -402,7 +403,7 @@
 ## Fixes / changes
 
 - [Better handle unexpected conditions when deserializing](https://github.com/gorhill/uBlock/commit/4c299bfca9)
-- [Fix potential infinite async loop](https://github.com/gorhill/uBlock/commit/335d947c10) (issue found by @Rob--W)
+- [Fix potential infinite async loop](https://github.com/gorhill/uBlock/commit/335d947c10) (issue found by [@Rob--W](https://github.com/Rob--W))
 
 ----------
 
@@ -419,7 +420,7 @@
 - [Ensure `urlskip=` redirects only to `https:`](https://github.com/gorhill/uBlock/commit/32f27c5131)
 - [Add support to `urlskip=` media resources](https://github.com/gorhill/uBlock/commit/ce9fc5dc14)
 - [Add `-uricomponent` to `urlskip=` option](https://github.com/gorhill/uBlock/commit/01eebffc1f)
-- [Add `forbidden`/`forever` as safe cookie values](https://github.com/gorhill/uBlock/commit/4d982d9972) (by @ryanbr)
+- [Add `forbidden`/`forever` as safe cookie values](https://github.com/gorhill/uBlock/commit/4d982d9972) by [@ryanbr](https://github.com/ryanbr)
 - [Add regex extraction transformation step to `urlskip=` option](https://github.com/gorhill/uBlock/commit/c86ed5287b)
 - [Improve `prevent-window-open` scriptlet](https://github.com/gorhill/uBlock/commit/85877b12ed)
 - [Add support to parse Adguard's `[$domain=/.../]` regex-based modifier](https://github.com/gorhill/uBlock/commit/58bfe4c846)
@@ -467,7 +468,7 @@
 - [Add noop resources for redirect purpose](https://github.com/gorhill/uBlock/commit/59a9a43a83)
 - [Use helper function to lookup safe cookie values](https://github.com/gorhill/uBlock/commit/79e10323ad)
 - [Add `checked`/`unchecked` to `set-cookie`](https://github.com/gorhill/uBlock/commit/3e2171f550) (by @ryanbr)
-- [Add `allowed`/`denied` to `set-local-storage-item`](https://github.com/gorhill/uBlock/commit/41c2258f91) (by @ryanbr)
+- [Add `allowed`/`denied` to `set-local-storage-item`](https://github.com/gorhill/uBlock/commit/41c2258f91) by [@ryanbr](https://github.com/ryanbr)
 - [Fix plain exceptions not overriding block filters using `header=` option](https://github.com/gorhill/uBlock/commit/1cb660b94e)
 - [Improve various scriptlets](https://github.com/gorhill/uBlock/commit/56dfdd2568)
 - [Improve `href-sanitizer` scriptlet](https://github.com/gorhill/uBlock/commit/db3dc69bcc)
@@ -488,7 +489,7 @@
 - [Fix CSP/PP header injection in non-document resources](https://github.com/gorhill/uBlock/commit/c90f4933df)
 - [Add `trusted-suppress-native-method` scriptlet](https://github.com/gorhill/uBlock/commit/97d11c03c2)
 - [Add support for `$currentISODate$` in `trusted-set-cookie` scriptlet](https://github.com/gorhill/uBlock/commit/a3576ea651)
-- [Add `essential` and `nonessential` to set-cookie](https://github.com/gorhill/uBlock/commit/37d31a82d8) (by @ryanbr)
+- [Add `essential` and `nonessential` to set-cookie](https://github.com/gorhill/uBlock/commit/37d31a82d8) by [@ryanbr](https://github.com/ryanbr)
 - [Fix distance calculation in picker](https://github.com/gorhill/uBlock/commit/9569969b55)
 - [Fix bad serialization of Date objects](https://github.com/gorhill/uBlock/commit/c154aaa69c)
 - [Fix race condition when loading redirect/scriptlet resources](https://github.com/gorhill/uBlock/commit/896737d098)
@@ -516,7 +517,7 @@
 - [Replace EasyDutch with AdGuard Dutch](https://github.com/gorhill/uBlock/commit/ca7d2ad61d)
 - [Add checksum validation when loading trie buffers in selfie](https://github.com/gorhill/uBlock/commit/0e6d607484)
 - [Catch exceptions in API calls for the sake of old Chromium versions](https://github.com/gorhill/uBlock/commit/bb479b0a66)
-- [Add `accept`/`reject` to `set-local-storage-item`](https://github.com/gorhill/uBlock/commit/363ad6795c) (by @ryanbr)
+- [Add `accept`/`reject` to `set-local-storage-item`](https://github.com/gorhill/uBlock/commit/363ad6795c) by [@ryanbr](https://github.com/ryanbr)
 - [Use raw string for regex patterns in python scripts](https://github.com/gorhill/uBlock/commit/923452b788)
 - [Improve `noeval-if` scriptlet](https://github.com/gorhill/uBlock/commit/4d8ee35ef7)
 - [Improve `trusted-set-local-storage-item` scriptlet](https://github.com/gorhill/uBlock/commit/2ccc3135c1)
@@ -547,7 +548,7 @@
 - [Do not block large media resources when loaded as top-level document](https://github.com/gorhill/uBlock/commit/3919a16bb8)
 - [Properly manage cache storage regarding managed user filters](https://github.com/gorhill/uBlock/commit/90ab1a76ab)
 - [Improve `[trusted-]set-cookie` scriptlets](https://github.com/gorhill/uBlock/commit/11a48561e0)
-- [Fixed Belgian and Nepali flags for Windows Chromium users](https://github.com/gorhill/uBlock/commit/499c80bd8a) (by @DandelionSprout)
+- [Fixed Belgian and Nepali flags for Windows Chromium users](https://github.com/gorhill/uBlock/commit/499c80bd8a) by [@DandelionSprout](https://github.com/DandelionSprout)
 - [Mind that `tabs.sendMessage` can throw](https://github.com/gorhill/uBlock/commit/3f7374c1f1)
 - [Improve `set-cookie` scriptlet](https://github.com/gorhill/uBlock/commit/9146134874)
 - [Append wildcard character only when filter starts & ends with `/`](https://github.com/gorhill/uBlock/commit/1cb190e102)
