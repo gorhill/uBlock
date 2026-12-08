@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <gupdate xmlns="http://www.google.com/update2/response" protocol="2.0">
   <app appid="fkgkibajhfbepljeaefdnfnegdcjomkh">
-    <updatecheck codebase="https://github.com/gorhill/uBlock/releases/download/1.77.5b8/uBlock0_1.77.5b8.chromium.crx" version="1.77.5.8" />
+    <updatecheck codebase="https://github.com/gorhill/uBlock/releases/download/1.77.5b9/uBlock0_1.77.5b9.chromium.crx" version="1.77.5.9" />
   </app>
 </gupdate>
