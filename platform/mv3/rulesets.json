@@ -174,6 +174,16 @@
     "homeURL": "https://github.com/easylist/easylist#fanboy-lists"
   },
   {
+    "id": "stevoisiak-ai",
+    "name": "Stevo's AI Blocklist",
+    "group": "annoyances",
+    "enabled": false,
+    "urls": [
+      "https://raw.githubusercontent.com/Stevoisiak/Stevos-AI-Blocklist/refs/heads/main/GenAI-Blocklist.txt"
+    ],
+    "homeURL": "https://github.com/Stevoisiak/Stevos-AI-Blocklist"
+  },
+  {
     "id": "ublock-experimental",
     "name": "uBlock filters – Experimental",
     "enabled": false,
