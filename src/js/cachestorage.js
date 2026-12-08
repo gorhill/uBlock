@@ -83,9 +83,9 @@ const cacheStorage = (( ) => {
     // to serialize selfies. This matters most in permanent private mode, where
     // IndexedDB is not available and selfies are loaded from storage.local.
     const canStoreAsIs = key =>
+        vAPI.isGecko &&
         fastCache === 'indexedDB' &&
-        key.startsWith('cache/selfie/') &&
-        vAPI.webextFlavor.soup.has('firefox');
+        key.startsWith('cache/selfie/');
 
     const compress = async (bin, key, data) => {
         if ( canStoreAsIs(key) ) {

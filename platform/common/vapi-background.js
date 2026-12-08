@@ -35,6 +35,12 @@ import webext from './webext.js';
 const EXTENSION_ORIGIN = vAPI.getURL('').replace(/\/$/, '');
 const manifest = browser.runtime.getManifest();
 
+if ( EXTENSION_ORIGIN.startsWith('moz-extension:') ) {
+    vAPI.isGecko = true;
+} else if ( EXTENSION_ORIGIN.startsWith('chrome-extension:') ) {
+    vAPI.isBlink = true;
+}
+
 vAPI.canWASM = vAPI.webextFlavor.soup.has('chromium') === false;
 if ( vAPI.canWASM === false ) {
     const csp = manifest.content_security_policy;

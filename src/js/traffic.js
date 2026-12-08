@@ -42,7 +42,7 @@ import µb from './background.js';
 /******************************************************************************/
 
 // For platform-specific behavior.
-const isGecko = vAPI.webextFlavor.isGecko;
+const isGecko = vAPI.isGecko;
 
 /******************************************************************************/
 

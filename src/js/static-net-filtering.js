@@ -4232,7 +4232,7 @@ export class FilterCompiler {
         if (
             this.optionValues.has('requestheader') &&
             this.badFilter === false &&
-            (this.action & ALLOW_REALM) === 0
+            parser.isException() === false
         ) {
             writer.select('NETWORK_FILTERS:REQUESTHEADER');
             writer.push(this.requestHeaderHostname());
