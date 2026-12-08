@@ -35,6 +35,7 @@ import htmlFilteringEngine from './html-filtering.js';
 import httpheaderFilteringEngine from './httpheader-filtering.js';
 import { isNetworkURI } from './uri-utils.js';
 import logger from './logger.js';
+import { onBroadcast } from './broadcast.js';
 import textEncode from './text-encode.js';
 import µb from './background.js';
 
@@ -1301,31 +1302,52 @@ onResponseStarted.start = function() {
 
 const requestHeadersManager = {
     requests: new Map(),
+    listenedURLs: '',
     start() {
+        this.update();
+        onBroadcast(msg => {
+            if ( msg.what !== 'filteringBehaviorChanged' ) { return; }
+            this.update();
+        });
+    },
+    // https://github.com/uBlockOrigin/uBlock-issues/issues/4244
+    //   Collect request headers only for hostnames targeted by
+    //   `requestheader=` filters.
+    update() {
+        const { requestHeaderHostnames } = µb.staticNetFilteringEngine;
+        const hostnames = Array.from(requestHeaderHostnames).sort();
+        const urls = hostnames.includes('*')
+            ? [ 'http://*/*', 'https://*/*' ]
+            : hostnames.flatMap(hn => [ `http://*.${hn}/*`, `https://*.${hn}/*` ]);
+        const listenedURLs = urls.join(' ');
+        if ( listenedURLs === this.listenedURLs ) { return; }
+        this.stop();
+        this.listenedURLs = listenedURLs;
+        if ( urls.length === 0 ) { return; }
         const extraInfoSpec = [ 'requestHeaders' ];
         if ( isGecko !== true ) {
             extraInfoSpec.push('extraHeaders');
         }
-        browser.webRequest.onSendHeaders.addListener(details => {
-            this.requests.set(details.requestId, details.requestHeaders);
-        }, {
-            urls: [ 'http://*/*', 'https://*/*' ]
+        browser.webRequest.onSendHeaders.addListener(this.onSendHeaders, {
+            urls
         }, extraInfoSpec);
-        browser.webRequest.onBeforeRedirect.addListener(details => {
-            this.requests.delete(details.requestId);
-        }, {
-            urls: [ 'http://*/*', 'https://*/*' ]
-        });
-        browser.webRequest.onCompleted.addListener(details => {
-            this.requests.delete(details.requestId);
-        }, {
-            urls: [ 'http://*/*', 'https://*/*' ]
-        });
-        browser.webRequest.onErrorOccurred.addListener(details => {
-            this.requests.delete(details.requestId);
-        }, {
-            urls: [ 'http://*/*', 'https://*/*' ]
-        });
+        browser.webRequest.onBeforeRedirect.addListener(this.onDone, { urls });
+        browser.webRequest.onCompleted.addListener(this.onDone, { urls });
+        browser.webRequest.onErrorOccurred.addListener(this.onDone, { urls });
+    },
+    stop() {
+        browser.webRequest.onSendHeaders.removeListener(this.onSendHeaders);
+        browser.webRequest.onBeforeRedirect.removeListener(this.onDone);
+        browser.webRequest.onCompleted.removeListener(this.onDone);
+        browser.webRequest.onErrorOccurred.removeListener(this.onDone);
+        this.requests.clear();
+    },
+    onSendHeaders(details) {
+        const { requests } = requestHeadersManager;
+        requests.set(details.requestId, details.requestHeaders);
+    },
+    onDone(details) {
+        requestHeadersManager.requests.delete(details.requestId);
     },
     lookup(details) {
         return this.requests.get(details.requestId) || [];

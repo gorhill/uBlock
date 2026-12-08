@@ -4229,7 +4229,25 @@ export class FilterCompiler {
 
         this.compileToFilter(writer);
 
+        if (
+            this.optionValues.has('requestheader') &&
+            this.badFilter === false &&
+            (this.action & ALLOW_REALM) === 0
+        ) {
+            writer.select('NETWORK_FILTERS:REQUESTHEADER');
+            writer.push(this.requestHeaderHostname());
+        }
+
         return true;
+    }
+
+    requestHeaderHostname() {
+        if ( (this.anchor & 0b100) === 0 ) { return '*'; }
+        const match = /^(?:[0-9a-z-]+\.)*[0-9a-z-]+/.exec(this.pattern);
+        if ( match === null ) { return '*'; }
+        const rest = this.pattern.slice(match[0].length);
+        if ( rest !== '' && /^[/^]/.test(rest) === false ) { return '*'; }
+        return match[0];
     }
 
     compileToFilter(writer) {
@@ -4476,6 +4494,7 @@ export class StaticNetFilteringEngine {
         this.bitsToBucket = new Map();
         this.goodFilters = new Set();
         this.badFilters = new Set();
+        this.requestHeaderHostnames = new Set();
         this.unitsToOptimize = [];
         this.urlTokenizer = new URLTokenizer();
         this.destHNTrieContainer = new HNTrieContainer();
@@ -4502,6 +4521,7 @@ export class StaticNetFilteringEngine {
         this.discardedCount = 0;
         this.goodFilters.clear();
         this.badFilters.clear();
+        this.requestHeaderHostnames.clear();
         this.unitsToOptimize.length = 0;
         this.bitsToBucket.clear();
         this.urlTokenizer.resetKnownTokens();
@@ -4700,6 +4720,7 @@ export class StaticNetFilteringEngine {
             bidiTrie: await this.bidiTrie.toSelfie(),
             filterData: this.filterData.subarray(0, this.filterDataWritePtr),
             filterRefs: this.filterRefs.slice(),
+            requestHeaderHostnames: this.requestHeaderHostnames,
         };
     }
 
@@ -4730,6 +4751,9 @@ export class StaticNetFilteringEngine {
         this.discardedCount = selfie.discardedCount;
         this.bitsToBucket = selfie.bitsToBucket;
         this.urlTokenizer.fromSelfie(selfie.urlTokenizer);
+        if ( selfie.requestHeaderHostnames instanceof Set ) {
+            this.requestHeaderHostnames = selfie.requestHeaderHostnames;
+        }
         return true;
     }
 
@@ -4751,6 +4775,11 @@ export class StaticNetFilteringEngine {
         reader.select('NETWORK_FILTERS:BAD');
         while ( reader.next() ) {
             this.badFilters.add(reader.line);
+        }
+
+        reader.select('NETWORK_FILTERS:REQUESTHEADER');
+        while ( reader.next() ) {
+            this.requestHeaderHostnames.add(reader.args());
         }
     }
 
