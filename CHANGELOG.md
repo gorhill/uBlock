@@ -1,4 +1,4 @@
-- [[firefox][perf] Do not serialize selfies saved to `storage.local`](https://github.com/gorhill/uBlock/commit/91f2b01437)
+- [[firefox][perf] Do not serialize selfies saved to `storage.local`](https://github.com/gorhill/uBlock/commit/91f2b01437) by [@steven-se](https://github.com/steven-se)
 - [[perf] Only collect request headers where `requestheader=` filters can match](https://github.com/gorhill/uBlock/commit/d940598b88) by [@dumbmoron](https://github.com/dumbmoron)
 - [[css-tree] Update css-tree library to version 3.2.1 (from 2.2.1)](https://github.com/gorhill/uBlock/commit/386fff42e5)
 - [[no-scripting] Increase block count when inline scripts are blocked](https://github.com/gorhill/uBlock/commit/dc97fe32a8)
