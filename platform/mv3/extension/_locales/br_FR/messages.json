@@ -120,7 +120,7 @@
     "description": "Placeholder text which describes the purpose of the textarea widget"
   },
   "userScriptsInfo": {
-    "message": "Open your browser's extensions page (<code>chrome://extensions</code> in Chrome or <code>about:addons</code> in Firefox), open <b>uBO Lite</b> details, and toggle on <b>Allow user scripts</b> (also referred to as “unverified third-party scripts”).",
+    "message": "Digorit pajenn askouezhioù ho merdeer (<code>chrome://extensions</code> e Chrome pe <code>about:addons</code> e Firefox), digorit munudoù <b>uBO Lite</b>, hag enaouit an dibarzh <b>Aotren skriptoù an implijerien</b> (anvet \"skriptoù tredeek diwiriet\" ivez).",
     "description": "A notice to inform user on how to enable 'user scripts' permission"
   },
   "aboutChangelog": {

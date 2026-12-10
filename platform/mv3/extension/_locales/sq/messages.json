@@ -116,7 +116,7 @@
     "description": "Text label heading the import/export area of custom filters"
   },
   "customFiltersImportTextareaPlaceholder": {
-    "message": "Këtu shtohen filtrat kozmetikë/skriptet e posaçme",
+    "message": "Këtu shtohen filtrat kozmetikë të posaçëm",
     "description": "Placeholder text which describes the purpose of the textarea widget"
   },
   "userScriptsInfo": {

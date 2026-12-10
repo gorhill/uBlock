@@ -36,7 +36,7 @@
     "description": "Link to privacy policy on GitHub (English)"
   },
   "aboutDocumentation": {
-    "message": "Οδηγίες",
+    "message": "Τεκμηρίωση",
     "description": "Link to documentation in About pane"
   },
   "popupFilteringModeLabel": {
@@ -48,7 +48,7 @@
     "description": "Label in the popup panel for the local tools section"
   },
   "popupTipReport": {
-    "message": "Αναφορά σφάλματος",
+    "message": "Αναφορά ζητήματος",
     "description": "Tooltip used for the 'chat' icon in the panel"
   },
   "popupTipDashboard": {
@@ -112,7 +112,7 @@
     "description": "A notice to inform user that the enforcement of some filters requires permission to execute 'user scripts'"
   },
   "customFiltersImportExportLabel": {
-    "message": "Εισαγωγή / Εξαγωγή",
+    "message": "Εισαγωγή/εξαγωγή",
     "description": "Text label heading the import/export area of custom filters"
   },
   "customFiltersImportTextareaPlaceholder": {
@@ -396,7 +396,7 @@
     "description": "An option in a dropdown list"
   },
   "developOptionSessionRuleset": {
-    "message": "Σετ κανόνων για τη συνέδρεια",
+    "message": "Σετ κανόνων συνεδρίας",
     "description": "An option in a dropdown list"
   },
   "saveButton": {
