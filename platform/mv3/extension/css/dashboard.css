@@ -1,3 +1,6 @@
+html {
+    scrollbar-gutter: stable;
+    }
 header {
     background-color: var(--surface-1);
     position: sticky;
