@@ -30,7 +30,7 @@ if ( vAPI.pickerFrame ) { return; }
 vAPI.pickerFrame = true;
 
 const browser = globalThis.browser ?? globalThis.chrome;
-const pickerUniqueId = `z${self.crypto.randomUUID().replaceAll('-', '').slice(16)}`;
+const pickerUniqueId = `z${(Math.PI * Math.random()).toString(36).slice(2)}`;
 const reCosmeticAnchor = /^#(\$|\?|\$\?)?#/;
 const netFilterCandidates = [];
 const cosmeticFilterCandidates = [];

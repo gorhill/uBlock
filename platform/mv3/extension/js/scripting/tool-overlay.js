@@ -36,7 +36,7 @@ self.ubolOverlay = {
     url: new URL(document.baseURI),
     port: null,
     highlightedElements: [],
-    secretAttr: `z${self.crypto.randomUUID().replaceAll('-', '').slice(16)}`,
+    secretAttr: `z${(Math.PI * Math.random()).toString(36).slice(2)}`,
 
     start() {
         const cssStyle = [
