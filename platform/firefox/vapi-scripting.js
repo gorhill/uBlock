@@ -141,10 +141,8 @@ function prepareContentScript(url, tabId = -1, frameId = 0) {
             : undefined
         );
         entry.manuallyInjectedCode = uBO_assembleLegacyCode(result) ?? null;
-        if ( vAPI.webextFlavor.major >= 128 ) {
-            entry.isolatedCode = uBO_assembleCode('isolated', result.isolatedCode, result);
-            entry.mainCode = uBO_assembleCode('main', result.mainCode, result);
-        }
+        entry.isolatedCode = uBO_assembleCode('isolated', result.isolatedCode, result);
+        entry.mainCode = uBO_assembleCode('main', result.mainCode, result);
     } else {
         entry.manuallyInjectedCode = null;
     }
@@ -157,41 +155,11 @@ function registerContentScript(entry) {
     entry.registered = true;
     if ( Boolean(entry.manuallyInjectedCode) === false ) { return; }
     const { hostname } = entry;
-    if ( vAPI.webextFlavor.major >= 128 ) {
-        if ( entry.isolatedCode ) {
-            entry.isolatedHandle = browser.contentScripts.register({
-                allFrames: true,
-                js: [ { code: entry.isolatedCode } ],
-                matchOriginAsFallback: true,
-                matches: [ `http://${hostname}/*`, `https://${hostname}/*` ],
-                runAt: 'document_start',
-            }).then(handle => {
-                entry.isolatedHandle = handle;
-            }).catch(( ) => {
-                entry.isolatedHandle = null;
-            });
-            entry.isolatedCode = null;
-        }
-        if ( entry.mainCode ) {
-            entry.mainHandle = browser.contentScripts.register({
-                allFrames: true,
-                js: [ { code: entry.mainCode } ],
-                matchOriginAsFallback: true,
-                matches: [ `http://${hostname}/*`, `https://${hostname}/*` ],
-                runAt: 'document_start',
-                world: 'MAIN',
-            }).then(handle => {
-                entry.mainHandle = handle;
-            }).catch(( ) => {
-                entry.mainHandle = null;
-            });
-            entry.mainCode = null;
-        }
-    } else if ( entry.manuallyInjectedCode ) {
+    if ( entry.isolatedCode ) {
         entry.isolatedHandle = browser.contentScripts.register({
             allFrames: true,
-            js: [ { code: entry.manuallyInjectedCode } ],
-            matchAboutBlank: true,
+            js: [ { code: entry.isolatedCode } ],
+            matchOriginAsFallback: true,
             matches: [ `http://${hostname}/*`, `https://${hostname}/*` ],
             runAt: 'document_start',
         }).then(handle => {
@@ -199,6 +167,22 @@ function registerContentScript(entry) {
         }).catch(( ) => {
             entry.isolatedHandle = null;
         });
+        entry.isolatedCode = null;
+    }
+    if ( entry.mainCode ) {
+        entry.mainHandle = browser.contentScripts.register({
+            allFrames: true,
+            js: [ { code: entry.mainCode } ],
+            matchOriginAsFallback: true,
+            matches: [ `http://${hostname}/*`, `https://${hostname}/*` ],
+            runAt: 'document_start',
+            world: 'MAIN',
+        }).then(handle => {
+            entry.mainHandle = handle;
+        }).catch(( ) => {
+            entry.mainHandle = null;
+        });
+        entry.mainCode = null;
     }
     entry.manuallyInjectedCode = null;
 }
@@ -280,7 +264,7 @@ export async function start(fn) {
     getContentScripts = fn;
     if ( initialized ) { return; }
     for ( const { url } of frameManager.tabDict.values() ) {
-        const entry = prepareContentScript(url)
+        const entry = prepareContentScript(url);
         registerContentScript(entry);
     }
     frameManager.addListener((type, details) => {
