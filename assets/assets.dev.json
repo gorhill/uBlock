@@ -265,11 +265,11 @@
 		"group": "malware",
 		"off": true,
 		"title": "Phishing URL Blocklist",
-		"contentURL": "https://malware-filter.gitlab.io/phishing-filter/phishing-filter.txt",
+		"contentURL": "https://malware-filter.gitlab.io/phishing-filter/phishing-filter-agh.txt",
 		"cdnURLs": [
-			"https://curbengh.github.io/phishing-filter/phishing-filter.txt",
-			"https://malware-filter.gitlab.io/phishing-filter/phishing-filter.txt",
-			"https://phishing-filter.pages.dev/phishing-filter.txt"
+			"https://curbengh.github.io/phishing-filter/phishing-filter-agh.txt",
+			"https://malware-filter.gitlab.io/phishing-filter/phishing-filter-agh.txt",
+			"https://phishing-filter.pages.dev/phishing-filter-agh.txt"
 		],
 		"supportURL": "https://gitlab.com/malware-filter/phishing-filter#phishing-url-blocklist"
 	},
