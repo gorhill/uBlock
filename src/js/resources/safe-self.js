@@ -157,7 +157,13 @@ export function safeSelf() {
     let lastLogTime = 0;
     safe.toLogText = (type, ...args) => {
         if ( args.length === 0 ) { return; }
-        const text = `[${document.location.hostname || document.location.href}]${args.join(' ')}`;
+        const strs = args.map(a => {
+            if ( typeof a === 'object' ) {
+                try { return safe.JSON_stringify(a); } catch { }
+            }
+            return `${a}`;
+        });
+        const text = `[${document.location.hostname || document.location.href}]${strs.join(' ')}`;
         if ( text === lastLogText && type === lastLogType ) {
             if ( (Date.now() - lastLogTime) < 5000 ) { return; }
         }
