@@ -1262,7 +1262,7 @@ function m3uPrune(
             safe.uboLog(toLog.join('\n'));
         }
         return responseAfter;
-    })
+    });
     self.XMLHttpRequest.prototype.open = new Proxy(self.XMLHttpRequest.prototype.open, {
         apply: async (target, thisArg, args) => {
             if ( reUrl.test(urlFromArg(args[1])) === false ) {
@@ -1997,10 +1997,10 @@ function trustedPreventDomBypass(
     const safe = safeSelf();
     const logPrefix = safe.makeLogPrefix('trusted-prevent-dom-bypass', methodPath, targetProp);
     proxyApplyFn(methodPath, function(context) {
-        const elems = new Set(context.callArgs.filter(e => e instanceof HTMLElement));
+        const elems = context.callArgs.filter(e => e instanceof HTMLElement);
         const r = context.reflect();
         if ( elems.length === 0 ) { return r; }
-        for ( const elem of elems ) {
+        for ( const elem of new Set(elems) ) {
             try {
                 if ( `${elem.contentWindow}` !== '[object Window]' ) { continue; }
                 if ( elem.contentWindow.location.href !== 'about:blank' ) {
@@ -2010,8 +2010,8 @@ function trustedPreventDomBypass(
                 }
                 if ( targetProp !== '' ) {
                     const chains = targetProp.split(/\s+/);
-                    let me = self, it = elem.contentWindow;
                     for ( let chain of chains ) {
+                        let me = self, it = elem.contentWindow;
                         for (;;) {
                             const pos = chain.indexOf('.');
                             if ( pos === -1 ) { break; }
