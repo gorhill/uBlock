@@ -41,14 +41,12 @@ import {
 
 import cacheStorage from './cachestorage.js';
 import cosmeticFilteringEngine from './cosmetic-filtering.js';
-import { denseBase64 } from './base64-custom.js';
 import { filteringBehaviorChanged } from './broadcast.js';
 import { getTrustedTokens } from './trusted-tokens.js';
 import htmlFilteringEngine from './html-filtering.js';
 import { i18n$ } from './i18n.js';
 import io from './assets.js';
 import logger from './logger.js';
-import lz4Codec from './lz4.js';
 import publicSuffixList from './publicsuffix.js';
 import punycode from '../lib/punycode.js';
 import { redirectEngine } from './redirect-engine.js';
@@ -840,16 +838,15 @@ vAPI.messaging.listen({ name: 'elementPicker',
 {
 // >>>>> start of local scope
 
-function fromBase64(encoded) {
-    if ( typeof encoded !== 'string' ) {
-        return Promise.resolve(encoded);
-    }
+async function fromBase64(encoded) {
+    if ( typeof encoded !== 'string' ) { return encoded; }
+    const { denseBase64 } = await import('./base64-custom.js');
     let u8array;
     try {
         u8array = denseBase64.decode(encoded);
     } catch {
     }
-    return Promise.resolve(u8array !== undefined ? u8array : encoded);
+    return u8array ?? encoded;
 }
 
 async function onMessage(request) {
@@ -867,11 +864,12 @@ async function onMessage(request) {
         return vAPI.cloud.setOptions(request.options);
 
     case 'cloudPull':
-        request.decode = encoded => {
+        request.decode = async encoded => {
             if ( s14e.isSerialized(encoded) ) {
                 return s14e.deserializeAsync(encoded, { thread: true });
             }
             // Legacy decoding: needs to be kept around for the foreseeable future.
+            const { lz4Codec } = await import('./lz4.js');
             return lz4Codec.decode(encoded, fromBase64);
         };
         return vAPI.cloud.pull(request);
