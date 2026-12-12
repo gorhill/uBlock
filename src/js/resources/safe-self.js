@@ -174,12 +174,13 @@ export function safeSelf() {
     };
     try {
         const bc = new self.BroadcastChannel(scriptletGlobals.bcSecret);
+        const postMessage = self.BroadcastChannel.prototype.postMessage.bind(bc);
         let bcBuffer = [];
         safe.sendToLogger = (type, ...args) => {
             const text = safe.toLogText(type, ...args);
             if ( text === undefined ) { return; }
             if ( bcBuffer === undefined ) {
-                return bc.postMessage({ what: 'messageToLogger', type, text });
+                return postMessage({ what: 'messageToLogger', type, text });
             }
             bcBuffer.push({ type, text });
         };
@@ -189,7 +190,7 @@ export function safeSelf() {
             case 'iamready!':
                 if ( bcBuffer === undefined ) { break; }
                 bcBuffer.forEach(({ type, text }) =>
-                    bc.postMessage({ what: 'messageToLogger', type, text })
+                    postMessage({ what: 'messageToLogger', type, text })
                 );
                 bcBuffer = undefined;
                 break;
@@ -201,7 +202,7 @@ export function safeSelf() {
                 break;
             }
         };
-        bc.postMessage('areyouready?');
+        postMessage('areyouready?');
     } catch {
         safe.sendToLogger = (type, ...args) => {
             const text = safe.toLogText(type, ...args);
