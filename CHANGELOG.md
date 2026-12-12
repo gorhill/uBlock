@@ -1,3 +1,4 @@
+- [[security] Ensure usage of untainted BroadcastChannel.prototype.postMessage](https://github.com/gorhill/uBlock/commit/97889a5679)
 - [Improve `trusted-replace-argument` scriptlet](https://github.com/gorhill/uBlock/commit/551e3cd834)
 - [Dynamically import modules which may not be needed](https://github.com/gorhill/uBlock/commit/9224d3b163)
 - [[picker] Do not use `self.crypto.raondomUUID()` for random attribute name](https://github.com/gorhill/uBlock/commit/fbdfcc8524)
