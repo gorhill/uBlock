@@ -1,3 +1,6 @@
+- [Do not replace `contentWindow` of cross-origin frames in `trusted-prevent-dom-bypass`](https://github.com/gorhill/uBlock/commit/7a4d125899) by [@rigaz29](https://github.com/rigaz29)
+- [Handle frames nested in the inserted nodes in `trusted-prevent-dom-bypass`](https://github.com/gorhill/uBlock/commit/8e6674c2c1) by [@rigaz29](https://github.com/rigaz29)
+- [Drop WASM support](https://github.com/gorhill/uBlock/commit/c94e50410b)
 - [Improve `trusted-prevent-dom-bypass` scriptlet](https://github.com/gorhill/uBlock/commit/159ee0accd)
 - [[security] Ensure usage of untainted BroadcastChannel.prototype.postMessage](https://github.com/gorhill/uBlock/commit/97889a5679)
 - [Improve `trusted-replace-argument` scriptlet](https://github.com/gorhill/uBlock/commit/551e3cd834)
