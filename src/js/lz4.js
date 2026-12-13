@@ -42,11 +42,7 @@ let ttlDelay = 60000;
 const init = function() {
     ttlDelay = µb.hiddenSettings.autoUpdateAssetFetchPeriod * 2 * 1000;
     if ( promisedInstance === undefined ) {
-        let flavor;
-        if ( µb.hiddenSettings.disableWebAssembly === true ) {
-            flavor = 'js';
-        }
-        promisedInstance = lz4BlockCodec.createInstance(flavor);
+        promisedInstance = lz4BlockCodec.createInstance('js');
     }
     return promisedInstance;
 };

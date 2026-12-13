@@ -1222,31 +1222,6 @@ onBroadcast(msg => {
 µb.loadPublicSuffixList = async function() {
     const psl = publicSuffixList;
     if ( Boolean(psl.parse) === false ) { return; }
-
-    // WASM is nice but not critical
-    if ( vAPI.canWASM && this.hiddenSettings.disableWebAssembly !== true ) {
-        const wasmModuleFetcher = function(path) {
-            return fetch( `${path}.wasm`, {
-                mode: 'same-origin'
-            }).then(
-                WebAssembly.compileStreaming
-            ).catch(reason => {
-                ubolog(reason);
-            });
-        };
-        let result = false;
-        try {
-            result = await psl.enableWASM(wasmModuleFetcher,
-                './lib/publicsuffixlist/wasm/'
-            );
-        } catch(reason) {
-            ubolog(reason);
-        }
-        if ( result ) {
-            ubolog(`WASM PSL ready ${Date.now()-vAPI.T0} ms after launch`);
-        }
-    }
-
     try {
         const selfie = await io.fromCache(`selfie/${this.pslAssetKey}`);
         if ( psl.fromSelfie(selfie) ) {

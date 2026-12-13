@@ -70,7 +70,6 @@ const hiddenSettingsDefault = {
     debugMainScriptlets: false,
     debugIsolatedScriptlets: false,
     differentialUpdate: true,
-    disableWebAssembly: false,
     dnsCacheTTL: 600,
     dnsResolveEnabled: true,
     extensionUpdateForceReload: false,

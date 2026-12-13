@@ -227,14 +227,6 @@ function onHiddenSettingsReady() {
         }
         ubolog(`Override default webext flavor with ${tokens}`);
     }
-
-    // Maybe disable WebAssembly
-    //if ( vAPI.canWASM && µb.hiddenSettings.disableWebAssembly !== true ) {
-    //    µb.staticNetFilteringEngine.enableWASM('./js/wasm').then(result => {
-    //        if ( result !== true ) { return; }
-    //        ubolog(`WASM modules ready ${Date.now()-vAPI.T0} ms after launch`);
-    //    });
-    //}
 }
 
 /******************************************************************************/
