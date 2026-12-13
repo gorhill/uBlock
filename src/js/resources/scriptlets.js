@@ -2037,7 +2037,17 @@ function trustedPreventDomBypass(
                         it[chain] = me[chain];
                     }
                 } else {
-                    Object.defineProperty(elem, 'contentWindow', { value: self });
+                    // Hand out the parent context only while the embedded
+                    // context is same-origin (i.e. usable for a bypass); once
+                    // it has navigated cross-origin, give back the real one so
+                    // that legitimate embeds (postMessage etc.) keep working.
+                    const realWin = elem.contentWindow;
+                    Object.defineProperty(elem, 'contentWindow', {
+                        get() {
+                            try { void realWin.location.href; } catch { return realWin; }
+                            return self;
+                        },
+                    });
                 }
                 safe.uboLog(logPrefix, 'Bypass prevented');
             } catch {
