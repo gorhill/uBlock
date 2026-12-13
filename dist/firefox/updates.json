@@ -3,13 +3,13 @@
     "uBlock0@raymondhill.net": {
       "updates": [
         {
-          "version": "1.77.5.11",
+          "version": "1.77.5.100",
           "browser_specific_settings": {
             "gecko": {
               "strict_min_version": "128.0"
             }
           },
-          "update_link": "https://github.com/gorhill/uBlock/releases/download/1.77.5b11/uBlock0_1.77.5b11.firefox.signed.xpi"
+          "update_link": "https://github.com/gorhill/uBlock/releases/download/1.77.5rc0/uBlock0_1.77.5rc0.firefox.signed.xpi"
         }
       ]
     }
