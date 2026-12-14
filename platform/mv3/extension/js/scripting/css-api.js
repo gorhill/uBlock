@@ -30,11 +30,17 @@
                 sheet.replaceSync(css);
                 document.adoptedStyleSheets.push(sheet);
             }
-            chrome.runtime.sendMessage({
-                what: 'insertCSS',
-                css,
-            }).catch(( ) => {
-            });
+            // Messaging may not be available, i.e. in a user script world
+            // configured without messaging: this must not throw, or the
+            // caller will not run the rest of its code.
+            try {
+                chrome.runtime.sendMessage({
+                    what: 'insertCSS',
+                    css,
+                }).catch(( ) => {
+                });
+            } catch {
+            }
         },
     };
 })(self.cssAPI);
