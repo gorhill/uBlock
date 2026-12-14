@@ -1471,6 +1471,24 @@ function breakOnCall(target) {
     });
 }
 
+/******************************************************************************/
+
+// https://github.com/uBlockOrigin/uAssets/issues/35837#issuecomment-7658259733
+
+builtinScriptlets.push({
+    name: 'zee-media-video.js',
+    fn: zeeMediaVideo,
+});
+function zeeMediaVideo() {
+    const check = ( ) => {
+        if ( self.KalturaPlayer?.setup && typeof self.invokeVideoPlayer === 'function' ) {
+            self.invokeVideoPlayer(self.adTagUrlValue || '');
+        } else {
+            setTimeout(check, 150);
+        }
+    };
+    setTimeout(check, 150);
+}
 
 
 
