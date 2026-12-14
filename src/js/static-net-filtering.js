@@ -313,6 +313,8 @@ let $bidiTrie = null;
 let $filterData = null;
 let $filterRefs = [];
 let $filterArgsToUnit = null;
+let $patterns = [];
+let $patternToSlotDB = null;
 
 const initEngineRegisters = engine => {
     if ( engine === $$ ) { return; }
@@ -325,6 +327,8 @@ const initEngineRegisters = engine => {
         filterData: $filterData,
         filterRefs: $filterRefs,
         filterArgsToUnit: $filterArgsToUnit,
+        patterns: $patterns,
+        patternToSlotDB: $patternToSlotDB,
     } = engine);
 };
 
@@ -498,13 +502,6 @@ const CHAR_CLASS_SEPARATOR = 0b00000001;
 
 const isSeparatorChar = c => (charClassMap[c] & CHAR_CLASS_SEPARATOR) !== 0;
 
-const copyArrayContent = (src, des) => {
-    const n = src.length;
-    for ( let i = 0; i < n; i++ ) {
-        des[i] = src[i];
-    }
-};
-
 /******************************************************************************/
 
 const FILTER_DATA_PAGE_SIZE = 2**16;
@@ -586,7 +583,7 @@ const filterFromCompiled = args => {
     if ( keygen === undefined ) {
         return fc.fromCompiled(args);
     }
-    const key = `${fc.fidstr} ${(keygen(args) || '')}`;
+    const key = `${fc.fidstr} ${(keygen(args) ?? '')}`;
     let idata = $filterArgsToUnit.get(key);
     if ( idata !== undefined ) { return idata; }
     idata = fc.fromCompiled(args);
@@ -820,21 +817,24 @@ class FilterPatternPlain {
     }
 
     static compile(details) {
-        const { tokenBeg } = details;
+        const { pattern, tokenBeg } = details;
+        if ( pattern.length >= 60 ) {
+            return [ FilterPatternPlainLong.fid, pattern ];
+        }
         if ( tokenBeg === 0 ) {
-            return [ FilterPatternPlain.fid, details.pattern, 0 ];
+            return [ FilterPatternPlain.fid, pattern, 0 ];
         }
         if ( tokenBeg === 1 ) {
-            return [ FilterPatternPlain1.fid, details.pattern, 1 ];
+            return [ FilterPatternPlain1.fid, pattern, 1 ];
         }
-        return [ FilterPatternPlainX.fid, details.pattern, tokenBeg ];
+        return [ FilterPatternPlainX.fid, pattern, tokenBeg ];
     }
 
     static fromCompiled(args) {
         const idata = filterDataAllocLen(4);
         $filterData[idata+0] = args[0];                        // fid
         $filterData[idata+1] = $bidiTrie.storeString(args[1]); // i
-        $filterData[idata+2] = args[1].length;                 // n   
+        $filterData[idata+2] = args[1].length;                 // n
         $filterData[idata+3] = args[2];                        // tokenBeg
         return idata;
     }
@@ -3327,6 +3327,75 @@ class FilterMessage {
 registerFilterClass(FilterMessage);
 
 /******************************************************************************/
+
+class FilterPatternPlainLong {
+    static match(idata) {
+        const needle = $patterns[$filterData[idata+2]];
+        if ( $requestURLRaw.includes(needle) === false ) { return false; }
+        const pattern = this.getPattern(idata);
+        const left = $requestURLRaw.indexOf(pattern);
+        if ( left === -1 ) { return false; }
+        $patternMatchLeft = left;
+        $patternMatchRight = left + pattern.length;
+        return true;
+    }
+
+    static fromCompiled(args) {
+        const pattern = args[1];
+        const n = Math.ceil(pattern.length / 15);
+        const idata = filterDataAllocLen(2 + n);
+        $filterData[idata+0] = args[0]; // fid
+        $filterData[idata+1] = n;       // n
+        for ( let i = 0; i < n; i++ ) {
+            const j = i * 15;
+            const s = pattern.slice(j, j+15);
+            const k = $patternToSlotDB.get(s) ?? $patterns.length;
+            if ( k === $patterns.length ) {
+                $patterns.push(s);
+                $patternToSlotDB.set(s, k);
+            }
+            $filterData[idata+2+i] = k;
+        }
+        return idata;
+    }
+
+    static keyFromArgs(args) {
+        return `${args[1]}`;
+    }
+
+    static logData(idata, details) {
+        const pattern = this.getPattern(idata);
+        details.pattern.push(pattern);
+        details.regex.push(restrFromPlainPattern(pattern));
+    }
+
+    static dnrFromCompiled(args, rule) {
+        if ( rule.condition === undefined ) {
+            rule.condition = {};
+        } else if ( rule.condition.urlFilter !== undefined ) {
+            dnrAddRuleError(rule, `urlFilter already defined: ${rule.condition.urlFilter}`);
+        }
+        rule.condition.urlFilter = args[1];
+    }
+
+    static dumpInfo(idata) {
+        const pattern = this.getPattern(idata);
+        return `${pattern.slice(0,32)}\u2026`;
+    }
+
+    static getPattern(idata) {
+        const out = [];
+        const n = $filterData[idata+1];
+        for ( let i = 0; i < n; i++ ) {
+            out.push($patterns[$filterData[idata+2+i]]);
+        }
+        return out.join('');
+    }
+}
+
+registerFilterClass(FilterPatternPlainLong);
+
+/******************************************************************************/
 /******************************************************************************/
 
 class PatternTokenizer {
@@ -4504,6 +4573,8 @@ export class StaticNetFilteringEngine {
         this.filterDataWritePtr = 2;
         this.filterRefs = [ null ];
         this.filterArgsToUnit = new Map();
+        this.patterns = [];
+        this.patternToSlotDB = new Map();
         this.reset();
     }
 
@@ -4531,6 +4602,8 @@ export class StaticNetFilteringEngine {
         this.filterDataWritePtr = 2;
         this.filterRefs.length = 1;
         this.filterArgsToUnit.clear();
+        this.patterns.length = 0;
+        this.patternToSlotDB.clear();
 
         // Cancel potentially pending optimization run.
         if ( this.optimizeTaskId !== undefined ) {
@@ -4621,6 +4694,7 @@ export class StaticNetFilteringEngine {
         this.badFilters.clear();
         this.goodFilters.clear();
         this.filterArgsToUnit.clear();
+        this.patternToSlotDB.clear();
 
         // Optimizing is not critical for the static network filtering engine to
         // work properly, so defer this until later to allow for reduced delay to
@@ -4720,6 +4794,7 @@ export class StaticNetFilteringEngine {
             bidiTrie: await this.bidiTrie.toSelfie(),
             filterData: this.filterData.subarray(0, this.filterDataWritePtr),
             filterRefs: this.filterRefs.slice(),
+            patterns: this.patterns,
             requestHeaderHostnames: this.requestHeaderHostnames,
         };
     }
@@ -4745,12 +4820,15 @@ export class StaticNetFilteringEngine {
         if ( results.some(v => v !== true) ) { return false; }
         this.filterData = $filterData = selfie.filterData;
         this.filterDataWritePtr = selfie.filterData.length;
-        copyArrayContent(selfie.filterRefs, this.filterRefs);
+        this.filterRefs = $filterRefs = selfie.filterRefs;
         this.processedFilterCount = selfie.processedFilterCount;
         this.acceptedCount = selfie.acceptedCount;
         this.discardedCount = selfie.discardedCount;
         this.bitsToBucket = selfie.bitsToBucket;
         this.urlTokenizer.fromSelfie(selfie.urlTokenizer);
+        if ( Array.isArray(selfie.patterns) ) {
+            this.patterns = $patterns = selfie.patterns;
+        }
         if ( selfie.requestHeaderHostnames instanceof Set ) {
             this.requestHeaderHostnames = selfie.requestHeaderHostnames;
         }
@@ -5544,6 +5622,7 @@ export class StaticNetFilteringEngine {
             this.destHNTrieContainer.dumpInfo().split('\n').map(a => `    ${a}`).join('\n'),
             '  Pattern trie container:',
             this.bidiTrie.dumpInfo().split('\n').map(a => `    ${a}`).join('\n'),
+            `  Patterns (JS array): ${this.patterns.length.toLocaleString('en')}`,
             '+ Filter class stats:',
             Array.from(fcCounts)
                  .sort((a, b) => b[1] - a[1])
