@@ -1,3 +1,4 @@
+- [Add new static filter class for long patterns](https://github.com/gorhill/uBlock/commit/60517b083b)
 - [Do not replace `contentWindow` of cross-origin frames in `trusted-prevent-dom-bypass`](https://github.com/gorhill/uBlock/commit/7a4d125899) by [@rigaz29](https://github.com/rigaz29)
 - [Handle frames nested in the inserted nodes in `trusted-prevent-dom-bypass`](https://github.com/gorhill/uBlock/commit/8e6674c2c1) by [@rigaz29](https://github.com/rigaz29)
 - [Drop WASM support](https://github.com/gorhill/uBlock/commit/c94e50410b)
