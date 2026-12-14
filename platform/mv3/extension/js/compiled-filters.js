@@ -230,6 +230,13 @@ async function register() {
         toAdd.push(...importedScripts);
     }
     if ( supportsUserScripts() && toAdd.length ) {
+        // User scripts may have been allowed after the service worker
+        // started, in which case messaging was never enabled for the
+        // user script world.
+        try {
+            await browser.userScripts.configureWorld({ messaging: true });
+        } catch {
+        }
         try {
             await browser.userScripts.register(toAdd).then(( ) => {
                 ubolLog(`Registered userscript ${toAdd.map(v => v.id)}`);
