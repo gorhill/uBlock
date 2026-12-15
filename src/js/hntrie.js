@@ -140,11 +140,6 @@ export class HNTrieContainer {
         this.buf32[CHAR1_SLOT] = this.buf32[CHAR0_SLOT];
         this.lastStored = '';
         this.lastStoredLen = this.lastStoredIndex = 0;
-        this.matches = this.matchesJS;
-        this.add = this.addJS;
-        this.matchesWASM = null;
-        this.addWASM = null;
-        this.wasmMemory = null;
     }
 
     //--------------------------------------------------------------------------
@@ -152,7 +147,6 @@ export class HNTrieContainer {
     //--------------------------------------------------------------------------
 
     async init() {
-        await this.#instantiateWASM();
     }
 
     reset(details) {
@@ -187,7 +181,7 @@ export class HNTrieContainer {
         return this;
     }
 
-    matchesJS(iroot) {
+    matches(iroot) {
         const buf32 = this.buf32;
         const buf8 = this.buf;
         const char0 = buf32[CHAR0_SLOT];
@@ -350,7 +344,7 @@ export class HNTrieContainer {
     //   hostname to a trie. This will require much work though, and probably
     //   changing the order in which string segments are stored in the
     //   character buffer.
-    addJS(iroot) {
+    add(iroot) {
         let lhnchar = this.buf[255];
         if ( lhnchar === 0 ) { return 0; }
         // grow buffer if needed
@@ -469,19 +463,8 @@ export class HNTrieContainer {
         byteLength = roundToPageSize(byteLength);
         const checksum = await getChecksumAsync(selfie.buf32.subarray(NEEDLE_U32_SIZE));
         if ( selfie.checksum !== checksum ) { return false; }
-        if ( this.wasmMemory !== null ) {
-            const pageCountBefore = this.buf.length >>> 16;
-            const pageCountAfter = byteLength >>> 16;
-            if ( pageCountAfter > pageCountBefore ) {
-                this.wasmMemory.grow(pageCountAfter - pageCountBefore);
-                this.buf = new Uint8Array(this.wasmMemory.buffer);
-                this.buf32 = new Uint32Array(this.buf.buffer);
-            }
-            this.buf32.set(selfie.buf32);
-        } else {
-            this.buf32 = selfie.buf32;
-            this.buf = new Uint8Array(this.buf32.buffer);
-        }
+        this.buf32 = selfie.buf32;
+        this.buf = new Uint8Array(this.buf32.buffer);
         this.needle = '';
         // https://github.com/uBlockOrigin/uBlock-issues/issues/2925
         this.buf[255] = 0;
@@ -565,7 +548,6 @@ export class HNTrieContainer {
         return [
             `Buffer size (Uint8Array): ${this.buf32[CHAR1_SLOT].toLocaleString('en')}`,
             `  Char segment size: ${(this.buf32[CHAR1_SLOT] - this.buf32[CHAR0_SLOT]).toLocaleString('en')}`,
-            `WASM: ${this.wasmMemory === null ? 'disabled' : 'enabled'}`,
         ].join('\n');
     }
 
@@ -626,8 +608,6 @@ export class HNTrieContainer {
     }
 
     #shrinkBuf() {
-        // Can't shrink WebAssembly.Memory
-        if ( this.wasmMemory !== null ) { return; }
         const char0 = this.buf32[TRIE1_SLOT] + 24;
         const char1 = char0 + this.buf32[CHAR1_SLOT] - this.buf32[CHAR0_SLOT];
         const bufLen = char1 + 256;
@@ -640,14 +620,7 @@ export class HNTrieContainer {
             return;
         }
         const charDataLen = this.buf32[CHAR1_SLOT] - this.buf32[CHAR0_SLOT];
-        if ( this.wasmMemory !== null ) {
-            const pageCount = (bufLen >>> 16) - (this.buf.byteLength >>> 16);
-            if ( pageCount > 0 ) {
-                this.wasmMemory.grow(pageCount);
-                this.buf = new Uint8Array(this.wasmMemory.buffer);
-                this.buf32 = new Uint32Array(this.wasmMemory.buffer);
-            }
-        } else if ( bufLen !== this.buf.length ) {
+        if ( bufLen !== this.buf.length ) {
             const newBuf = new Uint8Array(bufLen);
             newBuf.set(
                 new Uint8Array(
@@ -687,83 +660,13 @@ export class HNTrieContainer {
     #reallocateBuf(newSize) {
         newSize = roundToPageSize(newSize);
         if ( newSize === this.buf.length ) { return; }
-        if ( this.wasmMemory === null ) {
-            const newBuf = new Uint8Array(newSize);
-            newBuf.set(
-                newBuf.length < this.buf.length
-                    ? this.buf.subarray(0, newBuf.length)
-                    : this.buf
-            );
-            this.buf = newBuf;
-        } else {
-            const growBy =
-                ((newSize + 0xFFFF) >>> 16) - (this.buf.length >>> 16);
-            if ( growBy <= 0 ) { return; }
-            this.wasmMemory.grow(growBy);
-            this.buf = new Uint8Array(this.wasmMemory.buffer);
-        }
+        const newBuf = new Uint8Array(newSize);
+        newBuf.set(
+            newBuf.length < this.buf.length
+                ? this.buf.subarray(0, newBuf.length)
+                : this.buf
+        );
+        this.buf = newBuf;
         this.buf32 = new Uint32Array(this.buf.buffer);
     }
-
-    //--------------------------------------------------------------------------
-    // Code below is to attempt to load a WASM module which implements:
-    //
-    // - HNTrieContainer.add()
-    // - HNTrieContainer.matches()
-    //
-    // The WASM module is entirely optional, the JS implementations will be
-    // used should the WASM module be unavailable for whatever reason.
-    //--------------------------------------------------------------------------
-
-    async enableWASM(wasmModuleFetcher) {
-        if ( typeof WebAssembly === 'undefined' ) { return false; }
-        const module = await HNTrieContainer.#getWasmModule(wasmModuleFetcher);
-        if ( module instanceof WebAssembly.Module === false ) { return false; }
-        await this.#instantiateWASM();
-        return true;
-    }
-
-    async #instantiateWASM() {
-        if ( Boolean(HNTrieContainer.#wasmPromise) === false ) { return; }
-        if ( this.wasmMemory instanceof WebAssembly.Memory ) { return; }
-        const module = await HNTrieContainer.#wasmPromise;
-        if ( module instanceof WebAssembly.Module === false ) { return; }
-        const memory = new WebAssembly.Memory({ initial: 2 });
-        const instance = await WebAssembly.instantiate(module, {
-            imports: { memory,
-                growBuf: this.#growBuf.bind(this, 24, 256)
-            }
-        });
-        if ( instance instanceof WebAssembly.Instance === false ) { return; }
-        this.wasmMemory = memory;
-        const curPageCount = memory.buffer.byteLength >>> 16;
-        const newPageCount = roundToPageSize(this.buf.byteLength) >>> 16;
-        if ( newPageCount > curPageCount ) {
-            memory.grow(newPageCount - curPageCount);
-        }
-        const buf = new Uint8Array(memory.buffer);
-        buf.set(this.buf);
-        this.buf = buf;
-        this.buf32 = new Uint32Array(this.buf.buffer);
-        this.matches = this.matchesWASM = instance.exports.matches;
-        this.add = this.addWASM = instance.exports.add;
-    }
-
-    static async #getWasmModule(wasmModuleFetcher) {
-        if ( this.#wasmPromise instanceof Promise ) {
-            return this.#wasmPromise;
-        }
-        // The wasm module will work only if CPU is natively little-endian,
-        // as we use native uint32 array in our js code.
-        const uint32s = new Uint32Array(1);
-        const uint8s = new Uint8Array(uint32s.buffer);
-        uint32s[0] = 1;
-        if ( uint8s[0] !== 1 ) { return; }
-        this.#wasmPromise = wasmModuleFetcher('hntrie').catch(reason => {
-            console.info(reason);
-        });
-        return this.#wasmPromise;
-    }
-
-    static #wasmPromise = null;
 }

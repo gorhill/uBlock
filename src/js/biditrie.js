@@ -150,7 +150,6 @@ export class BidiTrieContainer {
         this.textDecoder = null;
         this.lastStored = '';
         this.lastStoredLen = this.lastStoredIndex = 0;
-        this.wasmMemory = null;
     }
 
     //--------------------------------------------------------------------------
@@ -158,7 +157,6 @@ export class BidiTrieContainer {
     //--------------------------------------------------------------------------
 
     async init() {
-        await this.#instantiateWASM();
     }
 
     getHaystackLen() {
@@ -762,7 +760,6 @@ export class BidiTrieContainer {
     dumpInfo() {
         return [
             `Buffer size (Uint8Array): ${this.buf32[CHAR1_SLOT].toLocaleString('en')}`,
-            `WASM: ${this.wasmMemory === null ? 'disabled' : 'enabled'}`,
         ].join('\n');
     }
 
@@ -833,21 +830,13 @@ export class BidiTrieContainer {
     reallocateBuf(newSize) {
         newSize = roundToPageSize(newSize);
         if ( newSize === this.buf8.length ) { return; }
-        if ( this.wasmMemory === null ) {
-            const newBuf = new Uint8Array(newSize);
-            newBuf.set(
-                newBuf.length < this.buf8.length
-                    ? this.buf8.subarray(0, newBuf.length)
-                    : this.buf8
-            );
-            this.buf8 = newBuf;
-        } else {
-            const growBy =
-                ((newSize + 0xFFFF) >>> 16) - (this.buf8.length >>> 16);
-            if ( growBy <= 0 ) { return; }
-            this.wasmMemory.grow(growBy);
-            this.buf8 = new Uint8Array(this.wasmMemory.buffer);
-        }
+        const newBuf = new Uint8Array(newSize);
+        newBuf.set(
+            newBuf.length < this.buf8.length
+                ? this.buf8.subarray(0, newBuf.length)
+                : this.buf8
+        );
+        this.buf8 = newBuf;
         this.buf32 = new Uint32Array(this.buf8.buffer);
         this.haystack = this.buf8.subarray(
             HAYSTACK_START,
@@ -856,69 +845,6 @@ export class BidiTrieContainer {
     }
 
     static HAYSTACK_SIZE = HAYSTACK_U8_SIZE;
-
-    // Code below is to attempt to load a WASM module which implements:
-    //
-    // - BidiTrieContainer.startsWith()
-    //
-    // The WASM module is entirely optional, the JS implementations will be
-    // used should the WASM module be unavailable for whatever reason.
-    async enableWASM(wasmModuleFetcher) {
-        if ( typeof WebAssembly !== 'object' ) { return false; }
-        const module = await BidiTrieContainer.#getWasmModule(wasmModuleFetcher);
-        if ( module instanceof WebAssembly.Module === false ) { return false; }
-        await this.#instantiateWASM();
-        return true;
-    }
-
-    async #instantiateWASM() {
-        if ( this.wasmMemory instanceof WebAssembly.Memory ) { return; }
-        const module = await BidiTrieContainer.#wasmPromise;
-        if ( module instanceof WebAssembly.Module === false ) { return; }
-        const memory = new WebAssembly.Memory({
-            initial: roundToPageSize(this.buf8.length) >>> 16
-        });
-        const instance = await WebAssembly.instantiate(module, {
-            imports: { memory, extraHandler: this.extraHandler }
-        });
-        if ( instance instanceof WebAssembly.Instance === false ) { return; }
-        this.wasmMemory = memory;
-        const curPageCount = memory.buffer.byteLength >>> 16;
-        const newPageCount = roundToPageSize(this.buf8.byteLength) >>> 16;
-        if ( newPageCount > curPageCount ) {
-            memory.grow(newPageCount - curPageCount);
-        }
-        const buf8 = new Uint8Array(memory.buffer);
-        buf8.set(this.buf8);
-        this.buf8 = buf8;
-        this.buf32 = new Uint32Array(this.buf8.buffer);
-        this.haystack = this.buf8.subarray(
-            HAYSTACK_START,
-            HAYSTACK_START + HAYSTACK_U8_SIZE
-        );
-        this.matches = instance.exports.matches;
-        this.startsWith = instance.exports.startsWith;
-        this.indexOf = instance.exports.indexOf;
-        this.lastIndexOf = instance.exports.lastIndexOf;
-    }
-
-    static async #getWasmModule(wasmModuleFetcher) {
-        if ( this.#wasmPromise instanceof Promise ) {
-            return this.#wasmPromise;
-        }
-        // The wasm module will work only if CPU is natively little-endian,
-        // as we use native uint32 array in our js code.
-        const uint32s = new Uint32Array(1);
-        const uint8s = new Uint8Array(uint32s.buffer);
-        uint32s[0] = 1;
-        if ( uint8s[0] !== 1 ) { return; }
-        this.#wasmPromise = wasmModuleFetcher('biditrie').catch(reason => {
-            console.info(reason);
-        });
-        return this.#wasmPromise;
-    }
-
-    static #wasmPromise = null;
 }
 
 /******************************************************************************/
