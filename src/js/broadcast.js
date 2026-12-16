@@ -68,7 +68,7 @@ export function filteringBehaviorChanged(details = {}) {
 
 filteringBehaviorChanged.throttle = vAPI.defer.create(( ) => {
     const { history, max } = filteringBehaviorChanged;
-    const now = (Date.now() / 1000) | 0;
+    const now = Math.floor(Date.now() / 1000);
     if ( history.length >= max ) {
         if ( (now - history[0]) <= (10 * 60) ) { return; }
         history.shift();
