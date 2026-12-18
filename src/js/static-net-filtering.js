@@ -4811,13 +4811,13 @@ export class StaticNetFilteringEngine {
 
         if ( selfie.filterData instanceof Int32Array === false ) { return false; }
         if ( Array.isArray(selfie.filterRefs) === false ) { return false; }
-        /* IMPORTANT */ initEngineRegisters(this);
         const results = await Promise.all([
             this.destHNTrieContainer.fromSelfie(selfie.destHNTrieContainer),
             this.origHNTrieContainer.fromSelfie(selfie.origHNTrieContainer),
             this.bidiTrie.fromSelfie(selfie.bidiTrie),
         ]);
         if ( results.some(v => v !== true) ) { return false; }
+        /* IMPORTANT */ initEngineRegisters(this);
         this.filterData = $filterData = selfie.filterData;
         this.filterDataWritePtr = selfie.filterData.length;
         this.filterRefs = $filterRefs = selfie.filterRefs;
