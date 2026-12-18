@@ -34,7 +34,14 @@ function getActualTheme(nominalTheme) {
     return theme;
 }
 
+// Nominal theme and propagation state, needed to follow changes of the
+// operating system's color scheme when the nominal theme is `auto`.
+let currentNominalTheme;
+let currentPropagate = false;
+
 function setTheme(theme, propagate = false) {
+    currentNominalTheme = theme;
+    currentPropagate = propagate;
     theme = getActualTheme(theme);
     let w = self;
     for (;;) {
@@ -130,6 +137,17 @@ function setAccentColor(
             document.body.style.cssText = response.uiStyles;
         }
     });
+
+    // Follow live changes of the operating system's color scheme
+    if ( typeof self.matchMedia === 'function' ) {
+        const mql = self.matchMedia('(prefers-color-scheme: dark)');
+        if ( mql instanceof Object && typeof mql.addEventListener === 'function' ) {
+            mql.addEventListener('change', ( ) => {
+                if ( currentNominalTheme !== 'auto' ) { return; }
+                setTheme(currentNominalTheme, currentPropagate);
+            });
+        }
+    }
 
     const rootcl = document.documentElement.classList;
     if ( vAPI.webextFlavor.soup.has('mobile') ) {
