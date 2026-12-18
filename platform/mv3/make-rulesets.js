@@ -274,7 +274,7 @@ async function fetchListFromCache(assetDetails) {
     writeFile(`${cacheDir}/${platform}/${fname}`, text);
 
     if ( Boolean(text) === false ) {
-        throw 'Filter list should not be empty';
+        throw `Filter list ${fname} should not be empty`;
     }
 
     return text;
