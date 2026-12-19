@@ -195,7 +195,6 @@ const HostnameDetails = class {
     init(hostname) {
         this.pristine = true;
         this.hostname = hostname;
-        this.cname = vAPI.net.canonicalNameFromHostname(hostname);
         this.counts.reset();
         return this;
     }
@@ -268,7 +267,7 @@ const PageStore = class {
         this.tabHostname = topHostname;
         this.rawURL = topURL;
         this.hostnameDetailsMap.reset();
-        this.contentLastModified = 0;
+        this.contentToken = 0;
         this.logData = undefined;
         this.counts.reset();
         this.remoteFontCount = 0;
@@ -455,7 +454,7 @@ const PageStore = class {
             hnDetails.counts.inc(blocked);
             this.counts.inc(blocked);
         }
-        this.contentLastModified = Date.now();
+        this.contentToken += 1;
         if ( blocked === false ) {
             return µb.incrementRequestStats(0, 1);
         }
@@ -788,13 +787,18 @@ const PageStore = class {
     }
 
     shouldExceptCname(fctxt) {
-        fctxt.setType('cname');
-        fctxt.setURL(fctxt.getDocOrigin());
-        const { staticNetFilteringEngine: snfe } = µb;
-        const result = snfe.matchRequest(fctxt, 0b11);
-        const exceptCname = result === 2
-            ? snfe.toLogData()
-            : false;
+        const docHostname = fctxt.getDocHostname();
+        const key = `${docHostname}/cname`;
+        let exceptCname = this.extraData.get(key);
+        if ( exceptCname === undefined ) {
+            const clonedCtxt = new µb.FilteringContext(fctxt);
+            clonedCtxt.setType('cname');
+            clonedCtxt.setURL(fctxt.getDocOrigin());
+            const { staticNetFilteringEngine: snfe } = µb;
+            const result = snfe.matchRequest(clonedCtxt, 0b11);
+            exceptCname = result === 2 ? snfe.toLogData() : false;
+            this.extraData.set(key, exceptCname);
+        }
         if ( exceptCname === false ) { return false; }
         if ( exceptCname instanceof Object ) {
             fctxt.setFilter(exceptCname);

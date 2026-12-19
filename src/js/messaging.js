@@ -249,8 +249,9 @@ function getHostnameDict(hostnameDetailsMap, out) {
     const cnMap = [];
 
     const createDictEntry = (domain, hostname, details) => {
-        if ( details.cname ) {
-            cnMap.push([ details.cname, hostname ]);
+        const cname = vAPI.net.canonicalNameFromHostname(hostname);
+        if ( cname ) {
+            cnMap.push([ cname, hostname ]);
         }
         hnDict[hostname] = { domain, counts: details.counts };
     };
@@ -352,7 +353,7 @@ function popupDataFromTabId(tabId, tabTitle) {
         r.pageCounts = pageStore.counts;
         r.isTrustedSite = pageStore.isTrusted();
         getHostnameDict(pageStore.getAllHostnameDetails(), r);
-        r.contentLastModified = pageStore.contentLastModified;
+        r.contentToken = pageStore.contentToken;
         getFirewallRules(rootHostname, r);
         r.canElementPicker = isNetworkURI(r.rawURL);
         r.noPopups = sessionSwitches.evaluateZ(
@@ -498,8 +499,8 @@ async function onMessage(request) {
 
     case 'hasPopupContentChanged': {
         const pageStore = µb.pageStoreFromTabId(request.tabId);
-        const lastModified = pageStore?.contentLastModified ?? 0;
-        return lastModified !== request.contentLastModified;
+        const contentToken = pageStore?.contentToken ?? 0;
+        return contentToken !== request.contentToken;
     }
 
     case 'launchReporter': {

@@ -1176,7 +1176,7 @@ const reloadTab = function(bypassCache = false) {
     // https://github.com/chrisaljoudi/uBlock/issues/748
     //   User forces a reload, assume the popup has to be updated regardless
     //   if there were changes or not.
-    popupData.contentLastModified = -1;
+    popupData.contentToken = 0;
 
     // Reset popup state hash to current state.
     hashFromPopupData(true);
@@ -1413,7 +1413,7 @@ const pollForContentChange = (( ) => {
         const response = await messaging.send('popupPanel', {
             what: 'hasPopupContentChanged',
             tabId: popupData.tabId,
-            contentLastModified: popupData.contentLastModified,
+            contentToken: popupData.contentToken,
         });
         if ( response ) {
             await getPopupData(popupData.tabId);
