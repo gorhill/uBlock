@@ -82,7 +82,7 @@ export function trapPropertyFn(propChain, handler, options = {}) {
             if ( entry === undefined ) { return; }
             let r = entry.value;
             for ( const desc of entry.stack ) {
-                try { r = desc.get(); } catch (e) {
+                try { r = desc.get.call(owner); } catch (e) {
                     if ( entry.canThrow ) { throw e; }
                 }
             }
@@ -93,7 +93,7 @@ export function trapPropertyFn(propChain, handler, options = {}) {
             if ( entry === undefined ) { return; }
             entry.value = value;
             for ( const desc of entry.stack ) {
-                try { desc.set(value); } catch (e) {
+                try { desc.set.call(owner, value); } catch (e) {
                     if ( entry.canThrow ) { throw e; }
                 }
             }
