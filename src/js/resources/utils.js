@@ -332,7 +332,7 @@ export function sleepFn(ms = 0) {
         return new Promise(resolve => {
             self.requestAnimationFrame(resolve);
         });
-    }
+    };
     const until = Date.now() + ms;
     const sleep = async resolve => {
         do {
@@ -371,7 +371,7 @@ export function lookupElementsFn(directive, until = 0) {
                 }
             }
             return out;
-        }
+        };
         lookupElementsFn.querySelectorEx = (selector, context = document) => {
             const pos = selector.indexOf(' >>> ');
             if ( pos === -1 ) {
