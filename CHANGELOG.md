@@ -1,3 +1,9 @@
+- [Fix "Illegal invocation" when trapping native accessor properties](https://github.com/gorhill/uBlock/commit/29cec9eb02)
+
+----------
+
+# 1.78.0
+
 - [[chromium] Set minimum version of Chromium to 119](https://github.com/gorhill/uBlock/commit/cdc7727376)
 - [Add `zee-media-video` scriptlet](https://github.com/gorhill/uBlock/commit/0fd4494c7a)
 - [Add new static filter class for long patterns](https://github.com/gorhill/uBlock/commit/60517b083b)
