@@ -23,3 +23,9 @@ cp src/*.html                      $DES/
 cp platform/common/*.js            $DES/js/
 cp platform/common/*.json          $DES/
 cp LICENSE.txt                     $DES/
+
+# https://github.com/gorhill/uBlock/commit/c94e50410b
+rm $DES/lib/lz4/*.wasm
+rm $DES/lib/lz4/*.wat
+rm $DES/lib/publicsuffixlist/wasm/*.wasm
+rm $DES/lib/publicsuffixlist/wasm/*.wat
