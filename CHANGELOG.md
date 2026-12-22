@@ -1,3 +1,4 @@
+- [Fix trusted status of about:blank and other such pages](https://github.com/gorhill/uBlock/commit/6a87504a13)
 - [Fix "Illegal invocation" when trapping native accessor properties](https://github.com/gorhill/uBlock/commit/29cec9eb02)
 
 ----------
