@@ -107,7 +107,7 @@ export class TrustedSiteParser {
         // label (or else it would be just impossible to make an efficient
         // dictionary)
         const r = this.parseDirective(line);
-        if ( r ) { return r };
+        if ( r ) { return r; }
         return { key: '#', directive: `# ${line}` };
     }
     static isBadHostname(hostname) {

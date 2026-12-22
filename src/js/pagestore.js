@@ -266,6 +266,7 @@ const PageStore = class {
 
         this.tabHostname = topHostname;
         this.rawURL = topURL;
+        this.normalURL = µb.normalizeTabURL(topURL);
         this.hostnameDetailsMap.reset();
         this.contentToken = 0;
         this.logData = undefined;
@@ -307,6 +308,7 @@ const PageStore = class {
             // As part of https://github.com/chrisaljoudi/uBlock/issues/405
             // URL changed, force a re-evaluation of filtering switch
             this.rawURL = topURL;
+            this.normalURL = µb.normalizeTabURL(topURL);
             this.titleFromDetails(details);
             return this;
         }
@@ -333,7 +335,7 @@ const PageStore = class {
     }
 
     isNotTrusted() {
-        return µb.isTrustedSite(this.rawURL) !== true;
+        return µb.isTrustedSite(this.normalURL) !== true;
     }
 
     toggleTrustedStatus(url, scope, state) {

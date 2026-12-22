@@ -349,6 +349,7 @@ function popupDataFromTabId(tabId, tabTitle) {
 
     const pageStore = µb.pageStoreFromTabId(tabId);
     if ( pageStore ) {
+        r.pageURL = pageStore.normalURL;
         r.hasUnprocessedRequest = pageStore.hasUnprocessedRequest;
         r.pageCounts = pageStore.counts;
         r.isTrustedSite = pageStore.isTrusted();
