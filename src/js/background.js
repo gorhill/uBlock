@@ -280,12 +280,6 @@ const µBlock = {  // jshint ignore:line
         return this;
     }
 
-    maybeFromDocumentURL(documentUrl) {
-        if ( documentUrl === undefined ) { return; }
-        if ( documentUrl.startsWith(this.getTabOrigin()) ) { return; }
-        this.setTabURL(documentUrl);
-    }
-
     // https://github.com/uBlockOrigin/uBlock-issues/issues/459
     //   In case of a request for frame and if ever no context is specified,
     //   assume the origin of the context is the same as the request itself.
@@ -308,9 +302,6 @@ const µBlock = {  // jshint ignore:line
         }
         if ( this.tabId > 0 ) {
             if ( this.docId === 0 ) {
-                if ( this.itype !== this.MAIN_FRAME ) {
-                    this.maybeFromDocumentURL(details.documentUrl);
-                }
                 this.setDocOrigin(this.getTabOrigin());
                 return this;
             }
