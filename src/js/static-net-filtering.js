@@ -340,13 +340,6 @@ let $requestHostname = '';
 let $requestAddress = '';
 let $docHostname = '';
 let $topHostname = '';
-let $tokenBeg = 0;
-let $patternMatchLeft = 0;
-let $patternMatchRight = 0;
-let $filterUnit = 0;
-let $catBits = 0;
-let $tokenHash = 0;
-let $isBlockImportant = false;
 
 const initMatchRegisters = (fctxt, typeBits) => {
     $requestURL = $urlTokenizer.setURL(fctxt.url);
@@ -357,8 +350,8 @@ const initMatchRegisters = (fctxt, typeBits) => {
     $requestAddress = fctxt.getIPAddress();
     $docHostname = fctxt.getDocHostname();
     $topHostname = fctxt.getTabHostname();
-    $filterUnit = 0;
-    $isBlockImportant = false;
+    $$.$filterUnit = 0;
+    $$.$isBlockImportant = false;
 };
 
 /******************************************************************************/
@@ -548,8 +541,8 @@ const filterRefAdd = ref => {
 
 const bidiTrieMatchExtra = (l, r, ix) => {
     for (;;) {
-        $patternMatchLeft = l;
-        $patternMatchRight = r;
+        $$.$patternMatchLeft = l;
+        $$.$patternMatchRight = r;
         const iu = $filterData[ix+0];
         if ( filterMatch(iu) ) { return iu; }
         ix = $filterData[ix+1];
@@ -758,7 +751,7 @@ registerFilterClass(FilterPatternAny);
 
 class FilterImportant {
     static match() {
-        return ($isBlockImportant = true);
+        return ($$.$isBlockImportant = true);
     }
 
     static compile() {
@@ -799,7 +792,7 @@ class FilterPatternPlain {
     }
 
     static match(idata) {
-        const left = $tokenBeg;
+        const left = $$.$tokenBeg;
         const n = $filterData[idata+2];
         if (
             $bidiTrie.startsWith(
@@ -811,8 +804,8 @@ class FilterPatternPlain {
         ) {
             return false;
         }
-        $patternMatchLeft = left;
-        $patternMatchRight = left + n;
+        $$.$patternMatchLeft = left;
+        $$.$patternMatchRight = left + n;
         return true;
     }
 
@@ -879,7 +872,7 @@ registerFilterClass(FilterPatternPlain);
 
 class FilterPatternPlain1 extends FilterPatternPlain {
     static match(idata) {
-        const left = $tokenBeg - 1;
+        const left = $$.$tokenBeg - 1;
         const n = $filterData[idata+2];
         if (
             $bidiTrie.startsWith(
@@ -891,8 +884,8 @@ class FilterPatternPlain1 extends FilterPatternPlain {
         ) {
             return false;
         }
-        $patternMatchLeft = left;
-        $patternMatchRight = left + n;
+        $$.$patternMatchLeft = left;
+        $$.$patternMatchRight = left + n;
         return true;
     }
 }
@@ -902,7 +895,7 @@ registerFilterClass(FilterPatternPlain1);
 
 class FilterPatternPlainX extends FilterPatternPlain {
     static match(idata) {
-        const left = $tokenBeg - $filterData[idata+3];
+        const left = $$.$tokenBeg - $filterData[idata+3];
         const n = $filterData[idata+2];
         if (
             $bidiTrie.startsWith(
@@ -914,8 +907,8 @@ class FilterPatternPlainX extends FilterPatternPlain {
         ) {
             return false;
         }
-        $patternMatchLeft = left;
-        $patternMatchRight = left + n;
+        $$.$patternMatchLeft = left;
+        $$.$patternMatchRight = left + n;
         return true;
     }
 }
@@ -1059,7 +1052,7 @@ class FilterAnchorHnLeft {
             $filterData[idata+2] = lastBeg;
             $filterData[idata+3] = lastEnd;
         }
-        const left = $patternMatchLeft;
+        const left = $$.$patternMatchLeft;
         return left < lastEnd && (
             left === lastBeg ||
             left > lastBeg && haystackCodes[left-1] === 0x2E /* '.' */
@@ -1097,7 +1090,7 @@ registerFilterClass(FilterAnchorHnLeft);
 
 class FilterAnchorHn extends FilterAnchorHnLeft {
     static match(idata) {
-        return super.match(idata) && $filterData[idata+3] === $patternMatchRight;
+        return super.match(idata) && $filterData[idata+3] === $$.$patternMatchRight;
     }
 
     static compile() {
@@ -1125,7 +1118,7 @@ registerFilterClass(FilterAnchorHn);
 
 class FilterAnchorLeft {
     static match() {
-        return $patternMatchLeft === 0;
+        return $$.$patternMatchLeft === 0;
     }
 
     static compile() {
@@ -1155,7 +1148,7 @@ registerFilterClass(FilterAnchorLeft);
 
 class FilterAnchorRight {
     static match() {
-        return $patternMatchRight === $requestURL.length;
+        return $$.$patternMatchRight === $requestURL.length;
     }
 
     static compile() {
@@ -1185,9 +1178,9 @@ registerFilterClass(FilterAnchorRight);
 
 class FilterTrailingSeparator {
     static match() {
-        if ( $patternMatchRight === $requestURL.length ) { return true; }
-        if ( isSeparatorChar($bidiTrie.haystack[$patternMatchRight]) ) {
-            $patternMatchRight += 1;
+        if ( $$.$patternMatchRight === $requestURL.length ) { return true; }
+        if ( isSeparatorChar($bidiTrie.haystack[$$.$patternMatchRight]) ) {
+            $$.$patternMatchRight += 1;
             return true;
         }
         return false;
@@ -2682,7 +2675,7 @@ registerFilterClass(FilterHTTPJustOrigin);
 
 class FilterPlainTrie {
     static match(idata) {
-        if ( $bidiTrie.matches($filterData[idata+1], $tokenBeg) !== 0 ) {
+        if ( $bidiTrie.matches($filterData[idata+1], $$.$tokenBeg) !== 0 ) {
             $filterData[idata+2] = $bidiTrie.$iu;
             return true;
         }
@@ -3335,8 +3328,8 @@ class FilterPatternPlainLong {
         const pattern = this.getPattern(idata);
         const left = $requestURLRaw.indexOf(pattern);
         if ( left === -1 ) { return false; }
-        $patternMatchLeft = left;
-        $patternMatchRight = left + pattern.length;
+        $$.$patternMatchLeft = left;
+        $$.$patternMatchRight = left + pattern.length;
         return true;
     }
 
@@ -4576,6 +4569,14 @@ export class StaticNetFilteringEngine {
         this.patterns = [];
         this.patternToSlotDB = new Map();
         this.reset();
+        // Registers
+        this.$catBits = 0;
+        this.$tokenHash = 0;
+        this.$filterUnit = 0;
+        this.$tokenBeg = 0;
+        this.$patternMatchLeft = 0;
+        this.$patternMatchRight = 0;
+        this.$isBlockImportant = false;
     }
 
     async init() {
@@ -4912,7 +4913,7 @@ export class StaticNetFilteringEngine {
             th = tokenHashes[i];
             if ( th === INVALID_TOKEN_HASH ) { break; }
             env.th = th;
-            $tokenBeg = tokenHashes[i+1];
+            this.$tokenBeg = tokenHashes[i+1];
             if (
                 (bucket00 !== undefined) &&
                 (iunit = bucket00.get(th) || 0) !== 0
@@ -5091,7 +5092,7 @@ export class StaticNetFilteringEngine {
             for (;;) {
                 tokenHash = tokenHashes[i];
                 if ( tokenHash === INVALID_TOKEN_HASH ) { return false; }
-                $tokenBeg = tokenHashes[i+1];
+                this.$tokenBeg = tokenHashes[i+1];
                 if (
                     (bucket00 !== undefined) &&
                     (iunit = bucket00.get(tokenHash) || 0) !== 0 &&
@@ -5128,9 +5129,9 @@ export class StaticNetFilteringEngine {
             }
         }
 
-        $catBits = catBits;
-        $tokenHash = tokenHash;
-        $filterUnit = iunit;
+        this.$catBits = catBits;
+        this.$tokenHash = tokenHash;
+        this.$filterUnit = iunit;
         return true;
     }
 
@@ -5168,7 +5169,7 @@ export class StaticNetFilteringEngine {
         // block-important realm, i.e. by order of likelihood of a match.
         const r = this.realmMatchString(BLOCK_REALM, typeBits, partyBits);
         if ( r || (modifiers & 0b0010) !== 0 ) {
-            if ( $isBlockImportant ) { return 1; }
+            if ( this.$isBlockImportant ) { return 1; }
             if ( this.realmMatchString(ALLOW_REALM, typeBits, partyBits) ) {
                 if ( this.realmMatchString(BLOCKIMPORTANT_REALM, typeBits, partyBits) ) {
                     return 1;
@@ -5193,7 +5194,7 @@ export class StaticNetFilteringEngine {
         if ( this.realmMatchString(HEADERS_REALM | BLOCK_REALM, typeBits, partyBits) ) {
             r = 1;
         }
-        if ( r !== 0 && $isBlockImportant !== true ) {
+        if ( r !== 0 && this.$isBlockImportant !== true ) {
             if ( this.realmMatchString(HEADERS_REALM | ALLOW_REALM, typeBits, partyBits) ) {
                 r = 2;
             } else if ( this.realmMatchString(ALLOW_REALM, typeBits, partyBits) ) {
@@ -5381,13 +5382,13 @@ export class StaticNetFilteringEngine {
 
     toLogData() {
         /* IMPORTANT */ initEngineRegisters(this);
-        if ( $filterUnit !== 0 ) {
-            return new LogData($catBits, $tokenHash, $filterUnit);
+        if ( this.$filterUnit !== 0 ) {
+            return new LogData(this.$catBits, this.$tokenHash, this.$filterUnit);
         }
     }
 
     isBlockImportant() {
-        return $filterUnit !== 0 && $isBlockImportant;
+        return this.$filterUnit !== 0 && this.$isBlockImportant;
     }
 
     getFilterCount() {
