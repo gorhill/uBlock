@@ -191,6 +191,39 @@ export function isHTTP(url) {
     return reIsHTTP.test(url);
 }
 
+// https://github.com/gorhill/httpswitchboard/issues/303
+//   Any scheme other than 'http' and 'https' is remapped into a fake
+//   URL which trick the rest of µBlock into being able to process an
+//   otherwise unmanageable scheme. µBlock needs web page to have a proper
+//   hostname to work properly, so just like the 'behind-the-scene'
+//   fake domain name, we map unknown schemes into a fake '{scheme}-scheme'
+//   hostname. This way, for a specific scheme you can create scope with
+//   rules which will apply only to that scheme.
+
+export function normalizeURL(url, tabId = 0) {
+    if ( tabId < 0 ) {
+        return 'https://behind-the-scene/';
+    }
+    if ( isHTTP(url) ) { return url; }
+    try {
+        urlNormalizer.href = url;
+    } catch {
+        return url;
+    }
+    const protocol = urlNormalizer.protocol.slice(0, -1);
+    if ( urlNormalizer.hostname !== '' ) {
+        return `https://${urlNormalizer.hostname}.${protocol}-scheme`;
+    }
+    if ( protocol === 'about' && urlNormalizer.pathname !== '' ) {
+        return `https://${urlNormalizer.pathname}.${protocol}-scheme`;
+    }
+    return `https://${protocol}-scheme/`;
+}
+
+const urlNormalizer = new URL('about:blank');
+
+/******************************************************************************/
+
 export function getEffectiveURL(tabId, frameId) {
     const tabData = tabDict.get(tabId);
     if ( tabData === undefined ) { return; }

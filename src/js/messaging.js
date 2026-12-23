@@ -311,7 +311,7 @@ function getFirewallRules(src, out) {
 
 function popupDataFromTabId(tabId, tabTitle) {
     const topURL = frameManager.getTopURL(tabId) ?? 'https://behind-the-scene/';
-    const normalizedURL = µb.normalizeTabURL(topURL, tabId);
+    const normalizedURL = frameManager.normalizeURL(topURL, tabId);
     const rootHostname = hostnameFromURI(normalizedURL);
     const µbus = µb.userSettings;
     const µbhs = µb.hiddenSettings;

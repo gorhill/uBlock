@@ -19,6 +19,7 @@
     Home: https://github.com/gorhill/uBlock
 */
 
+import * as frameManager from './vapi-contexts.js';
 import { hostnameFromURI } from './uri-utils.js';
 import µb from './background.js';
 
@@ -37,7 +38,7 @@ const relaxBlockingMode = (( ) => {
     return function(tab) {
         if ( tab instanceof Object === false || tab.id <= 0 ) { return; }
 
-        const normalURL = µb.normalizeTabURL(tab.url, tab.id);
+        const normalURL = frameManager.normalizeURL(tab.url, tab.id);
 
         if ( µb.isTrustedSite(normalURL) ) { return; }
 
@@ -164,13 +165,13 @@ vAPI.commands.onCommand.addListener(async command => {
     case 'toggle-cosmetic-filtering':
         µb.toggleHostnameSwitch({
             name: 'no-cosmetic-filtering',
-            hostname: hostnameFromURI(µb.normalizeTabURL(tab.url, tab.id)),
+            hostname: hostnameFromURI(frameManager.normalizeURL(tab.url, tab.id)),
         });
         break;
     case 'toggle-javascript':
         µb.toggleHostnameSwitch({
             name: 'no-scripting',
-            hostname: hostnameFromURI(µb.normalizeTabURL(tab.url, tab.id)),
+            hostname: hostnameFromURI(frameManager.normalizeURL(tab.url, tab.id)),
         });
         vAPI.tabs.reload(tab.id);
         break;

@@ -276,7 +276,7 @@ const µBlock = {  // jshint ignore:line
     fromTabId(tabId, tabUrl) {
         this.tabId = tabId;
         const url = tabUrl ?? frameManager.getTopURL(tabId) ?? 'https://behind-the-scene/';
-        this.setTabURL(url);
+        this.setTabURL(frameManager.normalizeURL(url));
         return this;
     }
 
@@ -327,7 +327,7 @@ const µBlock = {  // jshint ignore:line
             return this;
         }
         // tabless request
-        const url = µBlock.normalizeTabURL(details.documentUrl ?? this.url);
+        const url = frameManager.normalizeURL(details.documentUrl ?? this.url);
         this.setTabURL(url).setDocOrigin(originFromURI(url));
         return this;
     }

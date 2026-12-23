@@ -266,7 +266,7 @@ const PageStore = class {
 
         this.tabHostname = topHostname;
         this.rawURL = topURL;
-        this.normalURL = µb.normalizeTabURL(topURL);
+        this.normalURL = frameManager.normalizeURL(topURL);
         this.hostnameDetailsMap.reset();
         this.contentToken = 0;
         this.logData = undefined;
@@ -308,7 +308,7 @@ const PageStore = class {
             // As part of https://github.com/chrisaljoudi/uBlock/issues/405
             // URL changed, force a re-evaluation of filtering switch
             this.rawURL = topURL;
-            this.normalURL = µb.normalizeTabURL(topURL);
+            this.normalURL = frameManager.normalizeURL(topURL);
             this.titleFromDetails(details);
             return this;
         }
@@ -809,7 +809,7 @@ const PageStore = class {
     }
 
     getBlockedResources(request, response) {
-        const normalURL = µb.normalizeTabURL(request.frameURL, this.tabId);
+        const normalURL = frameManager.normalizeURL(request.frameURL, this.tabId);
         const resources = request.resources;
         const fctxt = µb.filteringContext;
         fctxt.fromTabId(this.tabId)

@@ -42,39 +42,6 @@ import µb from './background.js';
 /******************************************************************************/
 /******************************************************************************/
 
-// https://github.com/gorhill/httpswitchboard/issues/303
-//   Any scheme other than 'http' and 'https' is remapped into a fake
-//   URL which trick the rest of µBlock into being able to process an
-//   otherwise unmanageable scheme. µBlock needs web page to have a proper
-//   hostname to work properly, so just like the 'behind-the-scene'
-//   fake domain name, we map unknown schemes into a fake '{scheme}-scheme'
-//   hostname. This way, for a specific scheme you can create scope with
-//   rules which will apply only to that scheme.
-
-const tabURLNormalizer = new URL('about:blank');
-
-µb.normalizeTabURL = (tabURL, tabId = 0) => {
-    if ( tabId < 0 ) {
-        return 'https://behind-the-scene/';
-    }
-    if ( frameManager.isHTTP(tabURL) ) { return tabURL; }
-    try {
-        tabURLNormalizer.href = tabURL;
-    } catch {
-        return tabURL;
-    }
-    const protocol = tabURLNormalizer.protocol.slice(0, -1);
-    if ( tabURLNormalizer.hostname !== '' ) {
-        return `https://${tabURLNormalizer.hostname}.${protocol}-scheme`;
-    }
-    if ( protocol === 'about' && tabURLNormalizer.pathname !== '' ) {
-        return `https://${tabURLNormalizer.pathname}.${protocol}-scheme`;
-    }
-    return `https://${protocol}-scheme/`;
-};
-
-/******************************************************************************/
-
 // https://github.com/gorhill/uBlock/issues/99
 // https://github.com/gorhill/uBlock/issues/991
 // 
@@ -159,7 +126,7 @@ const tabURLNormalizer = new URL('about:blank');
         // https://github.com/uBlockOrigin/uBlock-issues/issues/1616
         //   Don't block if uBO is turned off in popup's context
         if ( µb.isTrustedSite(targetURL) ) { return 0; }
-        if ( µb.isTrustedSite(µb.normalizeTabURL(targetURL)) ) { return 0; }
+        if ( µb.isTrustedSite(frameManager.normalizeURL(targetURL)) ) { return 0; }
 
         fctxt.setTabURL(rootOpenerURL)
              .setDocOriginFromURL(localOpenerURL || rootOpenerURL)
@@ -379,7 +346,7 @@ const tabURLNormalizer = new URL('about:blank');
         if ( µb.isTrustedSite(rootOpenerURL) ) { return; }
 
         // https://github.com/gorhill/uBlock/issues/1538
-        if ( µb.isTrustedSite(µb.normalizeTabURL(rootOpenerURL, openerTabId)) ) { return; }
+        if ( µb.isTrustedSite(frameManager.normalizeURL(rootOpenerURL, openerTabId)) ) { return; }
 
         // If the page URL is that of our document-blocked URL, extract the URL
         // of the page which was blocked.
