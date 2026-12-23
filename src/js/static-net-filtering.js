@@ -3331,9 +3331,9 @@ registerFilterClass(FilterMessage);
 class FilterPatternPlainLong {
     static match(idata) {
         const needle = $patterns[$filterData[idata+2]];
-        if ( $requestURLRaw.includes(needle) === false ) { return false; }
+        if ( $requestURL.includes(needle) === false ) { return false; }
         const pattern = this.getPattern(idata);
-        const left = $requestURLRaw.indexOf(pattern);
+        const left = $requestURL.indexOf(pattern);
         if ( left === -1 ) { return false; }
         $patternMatchLeft = left;
         $patternMatchRight = left + pattern.length;
