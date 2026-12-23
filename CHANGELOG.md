@@ -1,5 +1,11 @@
 - [Ensure rules are evaluated in proper context](https://github.com/gorhill/uBlock/commit/ca78117357)
 - [[snfe] Store registers-like variables into sfne instance](https://github.com/gorhill/uBlock/commit/5637dbe19c)
+
+----------
+
+# 1.78.2
+
+- [[snfe] Fix regression for long patterns with uppercase characters](https://github.com/gorhill/uBlock/commit/7d15bd65ae)
 - [Fix trusted status of about:blank and other such pages](https://github.com/gorhill/uBlock/commit/6a87504a13)
 - [Fix "Illegal invocation" when trapping native accessor properties](https://github.com/gorhill/uBlock/commit/29cec9eb02)
 
