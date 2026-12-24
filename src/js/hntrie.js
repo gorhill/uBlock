@@ -110,7 +110,7 @@
 
 */
 
-const PAGE_SIZE   = 65536;
+const PAGE_SIZE   = 2**18;
 //                                                 i32 /  i8
 const NEEDLE_U8_SIZE = 256;                     //  64 / 256
 const NEEDLE_U32_SIZE = NEEDLE_U8_SIZE >>> 2;   //  64 / 256
