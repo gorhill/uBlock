@@ -350,7 +350,7 @@ import µb from './background.js';
 
         // If the page URL is that of our document-blocked URL, extract the URL
         // of the page which was blocked.
-        targetURL = µb.pageURLFromMaybeDocumentBlockedURL(targetURL);
+        targetURL = frameManager.normalizeURL(targetURL);
 
         // MUST be reset before code below is called.
         const fctxt = µb.filteringContext.duplicate();

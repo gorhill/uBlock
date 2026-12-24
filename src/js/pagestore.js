@@ -266,7 +266,7 @@ const PageStore = class {
 
         this.tabHostname = topHostname;
         this.rawURL = topURL;
-        this.normalURL = frameManager.normalizeURL(topURL);
+        this.normalURL = frameManager.normalizeURL(topURL, tabId);
         this.hostnameDetailsMap.reset();
         this.contentToken = 0;
         this.logData = undefined;

@@ -112,14 +112,12 @@ function onTabUpdated(tabId, changeInfo, tab) {
     );
     if ( changedProps.length === 0 ) { return; }
     const tabData = tabDict.get(tabId) ?? onTabCreated(tab);
-    if ( changeInfo.discarded ) {
-        tabData.discarded = tab.changeInfo;
-    }
-    if ( changeInfo.title ) {
-        tabData.title = tab.title;
-    }
-    if ( changeInfo.url ) {
-        tabData.frameDict.get(0).url = tab.url;
+    tabData.discarded = tab.discarded;
+    tabData.status = tab.status;
+    tabData.title = tab.title;
+    const currentURL = tabData.frameDict.get(0)?.url;
+    if ( tab.url !== currentURL ) {
+        addFrame({ tabId: tab.id, frameId: 0, parentFrameId: -1, url: tab.url });
     }
     if ( tab.active ) {
         activeTabId = tabId;
@@ -129,7 +127,7 @@ function onTabUpdated(tabId, changeInfo, tab) {
         listener('tab-updated', details);
     }
 }
-onTabUpdated.filters = [ 'discarded', 'status', 'title', 'url' ];
+onTabUpdated.filters = [ 'active', 'discarded', 'status', 'title', 'url' ];
 
 function onTabRemoved(tabId) {
     const tabData = tabDict.get(tabId);
@@ -200,10 +198,24 @@ export function isHTTP(url) {
 //   hostname. This way, for a specific scheme you can create scope with
 //   rules which will apply only to that scheme.
 
+export function fromDocumentBlockedURL(tabURL) {
+    if ( tabURL.startsWith(documentBlockedURL) ) {
+        try {
+            const url = new URL(tabURL);
+            const details = JSON.parse(url.searchParams.get('details'));
+            return details.url;
+        } catch {
+        }
+    }
+    return tabURL;
+}
+
 export function normalizeURL(url, tabId = 0) {
     if ( tabId < 0 ) {
         return 'https://behind-the-scene/';
     }
+    if ( isHTTP(url) ) { return url; }
+    url = fromDocumentBlockedURL(url);
     if ( isHTTP(url) ) { return url; }
     try {
         urlNormalizer.href = url;
@@ -221,6 +233,7 @@ export function normalizeURL(url, tabId = 0) {
 }
 
 const urlNormalizer = new URL('about:blank');
+const documentBlockedURL = vAPI.getURL('/document-blocked.html?');
 
 /******************************************************************************/
 
