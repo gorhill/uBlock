@@ -1,3 +1,5 @@
+- [[hntrie] Use larger page size](https://github.com/gorhill/uBlock/commit/09b8c55745)
+- [Fix regressions re. context management of top URLs](https://github.com/gorhill/uBlock/commit/c9321ebe59)
 - [[regression] Remove obsolete code path re. resolving tab URL](https://github.com/gorhill/uBlock/commit/943d75d8ad)
 - [Ensure rules are evaluated in proper context](https://github.com/gorhill/uBlock/commit/ca78117357)
 - [[snfe] Store registers-like variables into sfne instance](https://github.com/gorhill/uBlock/commit/5637dbe19c)
