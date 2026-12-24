@@ -198,25 +198,23 @@ export function isHTTP(url) {
 //   hostname. This way, for a specific scheme you can create scope with
 //   rules which will apply only to that scheme.
 
-export function fromDocumentBlockedURL(tabURL) {
-    if ( tabURL.startsWith(documentBlockedURL) ) {
-        try {
-            const url = new URL(tabURL);
-            const details = JSON.parse(url.searchParams.get('details'));
-            return details.url;
-        } catch {
-        }
+function fromDocumentBlockedURL(tabURL) {
+    try {
+        const url = new URL(tabURL);
+        const details = JSON.parse(url.searchParams.get('details'));
+        return details.url;
+    } catch {
     }
     return tabURL;
 }
 
 export function normalizeURL(url, tabId = 0) {
-    if ( tabId < 0 ) {
-        return 'https://behind-the-scene/';
+    if ( tabId < 0 ) { return 'https://behind-the-scene/'; }
+    if ( isHTTP(url) ) { return url; }
+    if ( url.startsWith(documentBlockedURL) ) {
+        url = fromDocumentBlockedURL(url);
+        if ( isHTTP(url) ) { return url; }
     }
-    if ( isHTTP(url) ) { return url; }
-    url = fromDocumentBlockedURL(url);
-    if ( isHTTP(url) ) { return url; }
     try {
         urlNormalizer.href = url;
     } catch {
