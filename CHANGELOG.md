@@ -1,3 +1,4 @@
+- [[snfe] Do not test long patterns one by one](https://github.com/gorhill/uBlock/commit/a5dd436fb3) by @rigaz29 <https://github.com/rigaz29>
 - [hntrie] Support more than 16 MB of character data in HNTrieContainer](https://github.com/gorhill/uBlock/commit/ea30712d41) by @rigaz29 <https://github.com/rigaz29>
 - [[biditrie] Do not store extra values in cells of BidiTrieContainer](https://github.com/gorhill/uBlock/commit/a191f33cfb) by @rigaz29 <https://github.com/rigaz29>
 - [[hntrie] Use larger page size](https://github.com/gorhill/uBlock/commit/09b8c55745)

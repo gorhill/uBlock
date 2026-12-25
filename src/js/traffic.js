@@ -979,9 +979,11 @@ const bodyFilterer = (( ) => {
 
             // https://bugzilla.mozilla.org/show_bug.cgi?id=1426789
             const headers = details.responseHeaders;
-            const disposition = headerValueFromName('content-disposition', headers);
-            if ( disposition !== '' ) {
-                if ( disposition.startsWith('inline') === false ) { return; }
+            if ( fctxt.itype !== fctxt.SCRIPT ) {
+                const disposition = headerValueFromName('content-disposition', headers);
+                if ( disposition !== '' ) {
+                    if ( disposition.startsWith('inline') === false ) { return; }
+                }
             }
 
             mime = 'text/plain';
