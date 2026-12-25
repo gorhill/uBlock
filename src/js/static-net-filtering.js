@@ -4547,7 +4547,7 @@ const MESSAGE_BIT      = 0b0_1000_0000_0000;
 export class StaticNetFilteringEngine {
     constructor() {
         this.compilerVersion = '10';
-        this.selfieVersion = '10';
+        this.selfieVersion = '11';
         this.MAX_TOKEN_LENGTH = MAX_TOKEN_LENGTH;
         this.optimizeTaskId = undefined;
         // As long as CategoryCount is reasonably low, we will use an array to
