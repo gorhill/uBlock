@@ -182,7 +182,7 @@ const µBlock = {  // jshint ignore:line
 
     // Read-only
     systemSettings: {
-        compiledMagic: 72,  // Increase when compiled format changes
+        compiledMagic: 73,  // Increase when compiled format changes
         selfieMagic: 72,    // Increase when selfie format changes
     },
 
