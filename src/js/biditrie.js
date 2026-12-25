@@ -96,7 +96,7 @@
 
 */
 
-const VERSION = 2;
+const VERSION = 3;
 const PAGE_SIZE = 65536*2;
 const HAYSTACK_START = 0;
 const HAYSTACK_U8_SIZE = 8192;
@@ -147,6 +147,10 @@ export class BidiTrieContainer {
             HAYSTACK_START + HAYSTACK_U8_SIZE
         );
         this.extraHandler = extraHandler;
+        // Boundary cells can only store 24-bit extra values, so they store an
+        // index into this array instead of the values themselves. 0 and 1 have
+        // a special meaning and are stored as is.
+        this.extras = [ 0, 1 ];
         this.textDecoder = null;
         this.lastStored = '';
         this.lastStoredLen = this.lastStoredIndex = 0;
@@ -174,6 +178,7 @@ export class BidiTrieContainer {
     reset() {
         this.buf32[TRIE1_SLOT] = this.buf32[TRIE0_SLOT];
         this.buf32[CHAR1_SLOT] = this.buf32[CHAR0_SLOT];
+        this.extras.length = 2;
         this.lastStored = '';
         this.lastStoredLen = this.lastStoredIndex = 0;
     }
@@ -287,7 +292,7 @@ export class BidiTrieContainer {
     matchesExtra(l, r, ix) {
         let iu = 0;
         if ( ix !== 1 ) {
-            iu = this.extraHandler(l, r, ix);
+            iu = this.extraHandler(l, r, this.extras[ix]);
             if ( iu === 0 ) { return 0; }
         } else {
             iu = -1;
@@ -560,11 +565,21 @@ export class BidiTrieContainer {
     }
 
     getExtra(iboundary) {
-        return this.buf32[iboundary+BCELL_EXTRA];
+        return this.extras[this.buf32[iboundary+BCELL_EXTRA]];
     }
 
     setExtra(iboundary, v) {
-        this.buf32[iboundary+BCELL_EXTRA] = v;
+        if ( v <= 1 ) {
+            this.buf32[iboundary+BCELL_EXTRA] = v;
+            return;
+        }
+        const ix = this.buf32[iboundary+BCELL_EXTRA];
+        if ( ix > 1 ) {
+            this.extras[ix] = v;
+            return;
+        }
+        this.buf32[iboundary+BCELL_EXTRA] = this.extras.length;
+        this.extras.push(v);
     }
 
     optimize() {
@@ -574,19 +589,21 @@ export class BidiTrieContainer {
     async toSelfie() {
         const buf32 = this.buf32.subarray(0, this.buf32[CHAR1_SLOT] + 3 >>> 2);
         const checksum = await getChecksumAsync(buf32.subarray(TRIE0_U32_START));
-        return { version: VERSION, buf32, checksum };
+        return { version: VERSION, buf32, extras: this.extras.slice(), checksum };
     }
 
     async fromSelfie(selfie) {
         if ( typeof selfie !== 'object' || selfie === null ) { return false; }
         if ( selfie.version !== VERSION ) { return false; }
         if ( selfie.buf32 instanceof Uint32Array === false ) { return false; }
+        if ( Array.isArray(selfie.extras) === false ) { return false; }
         const byteLength = selfie.buf32.length << 2;
         if ( byteLength === 0 ) { return false; }
         const checksum = await getChecksumAsync(selfie.buf32.subarray(TRIE0_U32_START));
         if ( selfie.checksum !== checksum ) { return false; }
         this.reallocateBuf(byteLength);
         this.buf32.set(selfie.buf32);
+        this.extras = selfie.extras;
         this.lastStored = '';
         this.lastStoredLen = this.lastStoredIndex = 0;
         return true;
@@ -741,7 +758,7 @@ export class BidiTrieContainer {
                         }
                     }
                     if ( offset !== 0 ) {
-                        this.value = { pattern: this.pattern, iextra: offset };
+                        this.value = { pattern: this.pattern, iextra: this.container.extras[offset] };
                         return this;
                     }
                 }
