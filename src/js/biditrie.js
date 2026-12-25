@@ -778,6 +778,7 @@ export class BidiTrieContainer {
         return [
             `Buffer size (Uint8Array): ${this.buf32[CHAR1_SLOT].toLocaleString('en')}`,
             `  Char segment size: ${(this.buf32[CHAR1_SLOT]-this.buf32[CHAR0_SLOT]).toLocaleString('en')}`,
+            `  Extras size: ${(this.extras.length).toLocaleString('en')}`,
         ].join('\n');
     }
 
