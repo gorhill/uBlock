@@ -504,7 +504,8 @@ const roundToFilterDataPageSize =
 
 const filterDataGrow = len => {
     if ( len <= $filterData.length ) { return; }
-    const newLen = roundToFilterDataPageSize(len);
+    // Grow in proportion to current size, to avoid quadratic behavior
+    const newLen = roundToFilterDataPageSize(len + (len >>> 3));
     const newBuf = new Int32Array(newLen);
     newBuf.set($filterData);
     $$.filterData = $filterData = newBuf;
@@ -618,6 +619,12 @@ const filterIsBidiTrieable = idata => {
     return fc.isBidiTrieable(idata) === true;
 };
 
+const filterIsPatternPlainLong = idata => {
+    const fc = filterClasses[$filterData[idata+0]];
+    if ( fc.isPatternPlainLong === undefined ) { return false; }
+    return fc.isPatternPlainLong(idata);
+};
+
 const filterToBidiTrie = idata => {
     const fc = filterClasses[$filterData[idata+0]];
     if ( fc.toBidiTrie === undefined ) { return; }
@@ -677,6 +684,8 @@ const dnrAddRuleWarning = (rule, msg) => {
         FilterPatternGeneric
         FilterRegex
         FilterPlainTrie
+        FilterPatternPlainLong
+        FilterPatternPlainLongSet
         FilterHostnameDict
 
     Pattern modifiers:
@@ -812,7 +821,7 @@ class FilterPatternPlain {
     static compile(details) {
         const { pattern, tokenBeg } = details;
         if ( pattern.length >= 60 ) {
-            return [ FilterPatternPlainLong.fid, pattern ];
+            return [ FilterPatternPlainLong.fid, pattern, tokenBeg ];
         }
         if ( tokenBeg === 0 ) {
             return [ FilterPatternPlain.fid, pattern, 0 ];
@@ -2461,6 +2470,10 @@ class FilterCompositeAll extends FilterCollection {
         return filterIsBidiTrieable($filterData[$filterData[idata+1]+0]);
     }
 
+    static isPatternPlainLong(idata) {
+        return filterIsPatternPlainLong($filterData[$filterData[idata+1]+0]);
+    }
+
     static toBidiTrie(idata) {
         const iseq = $filterData[idata+1];
         const details = filterToBidiTrie($filterData[iseq+0]);
@@ -2804,6 +2817,15 @@ class FilterBucket extends FilterCollection {
                     this.unshift(idata, iplaintrie);
                 }
             }
+            if ( $filterData[idata+2] >= 5 ) {
+                const ilongset = this.optimizeLongPatternTests(idata);
+                if ( ilongset !== 0 ) {
+                    const icollection = $filterData[idata+1];
+                    const i = $filterData[icollection+1];
+                    if ( i === 0 ) { return ilongset; }
+                    this.unshift(idata, ilongset);
+                }
+            }
         }
         if ( (optimizeBits & 0b10) !== 0 ) {
             if ( $filterData[idata+2] >= 5 ) {
@@ -2866,6 +2888,30 @@ class FilterBucket extends FilterCollection {
             iseq = inext;
         }
         return iplaintrie;
+    }
+
+    static optimizeLongPatternTests(idata) {
+        const iunits = [];
+        this.forEach(idata, iunit => {
+            if ( filterIsPatternPlainLong(iunit) ) { iunits.push(iunit); }
+        });
+        if ( iunits.length < 5 ) { return 0; }
+        const icollection = $filterData[idata+1];
+        let iseq = $filterData[icollection+1];
+        let iprev = 0;
+        while ( iseq !== 0 ) {
+            const inext = $filterData[iseq+1];
+            if ( filterIsPatternPlainLong($filterData[iseq+0]) === false ) {
+                iprev = iseq;
+            } else if ( iprev !== 0 ) {
+                $filterData[iprev+1] = inext;
+            } else {
+                $filterData[icollection+1] = inext;
+            }
+            iseq = inext;
+        }
+        $filterData[idata+2] -= iunits.length;
+        return FilterPatternPlainLongSet.create(iunits);
     }
 
     static optimizeMatch(idata, fc, min) {
@@ -3321,24 +3367,35 @@ registerFilterClass(FilterMessage);
 
 /******************************************************************************/
 
+// All patterns are at least 60 characters long.
+
 class FilterPatternPlainLong {
+    static isPatternPlainLong() {
+        return true;
+    }
+
     static match(idata) {
-        const needle = $patterns[$filterData[idata+2]];
-        if ( $requestURL.includes(needle) === false ) { return false; }
-        const pattern = this.getPattern(idata);
-        const left = $requestURL.indexOf(pattern);
-        if ( left === -1 ) { return false; }
+        const left = $$.$tokenBeg - $filterData[idata+1];
+        if ( left < 0 ) { return false; }
+        const n = $filterData[idata+2];
+        let right = left;
+        for ( let i = 0; i < n; i++ ) {
+            const s = $patterns[$filterData[idata+3+i]];
+            if ( $requestURL.startsWith(s, right) === false ) { return false; }
+            right += s.length;
+        }
         $$.$patternMatchLeft = left;
-        $$.$patternMatchRight = left + pattern.length;
+        $$.$patternMatchRight = right;
         return true;
     }
 
     static fromCompiled(args) {
         const pattern = args[1];
         const n = Math.ceil(pattern.length / 15);
-        const idata = filterDataAllocLen(2 + n);
+        const idata = filterDataAllocLen(3 + n);
         $filterData[idata+0] = args[0]; // fid
-        $filterData[idata+1] = n;       // n
+        $filterData[idata+1] = args[2]; // tokenBeg
+        $filterData[idata+2] = n;       // n
         for ( let i = 0; i < n; i++ ) {
             const j = i * 15;
             const s = pattern.slice(j, j+15);
@@ -3347,13 +3404,13 @@ class FilterPatternPlainLong {
                 $patterns.push(s);
                 $patternToSlotDB.set(s, k);
             }
-            $filterData[idata+2+i] = k;
+            $filterData[idata+3+i] = k;
         }
         return idata;
     }
 
     static keyFromArgs(args) {
-        return `${args[1]}`;
+        return `${args[1]} ${args[2]}`;
     }
 
     static logData(idata, details) {
@@ -3378,15 +3435,118 @@ class FilterPatternPlainLong {
 
     static getPattern(idata) {
         const out = [];
-        const n = $filterData[idata+1];
+        const n = $filterData[idata+2];
         for ( let i = 0; i < n; i++ ) {
-            out.push($patterns[$filterData[idata+2+i]]);
+            out.push($patterns[$filterData[idata+3+i]]);
         }
         return out.join('');
     }
 }
 
 registerFilterClass(FilterPatternPlainLong);
+
+/******************************************************************************/
+
+// Used to avoid having to test one by one all the long patterns sharing the
+// same token. The units are sorted according to the hash of the first 60
+// characters of their pattern, such that a binary search can be used to find
+// the few units which need to be tested.
+
+class FilterPatternPlainLongSet {
+    static getCount(idata) {
+        return $filterData[idata+2];
+    }
+
+    static forEach(idata, fn) {
+        const n = $filterData[idata+2];
+        const ientries = $filterData[idata+3];
+        for ( let i = 0; i < n; i++ ) {
+            const r = fn($filterData[ientries+i*2+1]);
+            if ( r !== undefined ) { return r; }
+        }
+    }
+
+    static match(idata) {
+        const nbegs = $filterData[idata+4];
+        for ( let i = 0; i < nbegs; i++ ) {
+            const left = $$.$tokenBeg - $filterData[idata+5+i];
+            if ( left < 0 ) { continue; }
+            if ( left + 60 > $requestURL.length ) { continue; }
+            if ( this.matchAt(idata, left) ) { return true; }
+        }
+        return false;
+    }
+
+    static matchAt(idata, left) {
+        const n = $filterData[idata+2];
+        const ientries = $filterData[idata+3];
+        const hash = this.hashFromString($requestURL, left);
+        // Find first entry with a matching hash
+        let l = 0, r = n;
+        while ( l < r ) {
+            const m = l + r >>> 1;
+            if ( $filterData[ientries+m*2] < hash ) {
+                l = m + 1;
+            } else {
+                r = m;
+            }
+        }
+        for ( ; l < n; l++ ) {
+            const ientry = ientries + l*2;
+            if ( $filterData[ientry+0] !== hash ) { break; }
+            const iunit = $filterData[ientry+1];
+            if ( filterMatch(iunit) !== true ) { continue; }
+            $filterData[idata+1] = iunit;
+            return true;
+        }
+        return false;
+    }
+
+    static create(iunits) {
+        const begs = new Set();
+        const entries = iunits.map(iunit => {
+            const ipattern = filterGetClass(iunit) === FilterCompositeAll
+                ? $filterData[$filterData[iunit+1]+0]
+                : iunit;
+            begs.add($filterData[ipattern+1]);
+            const pattern = FilterPatternPlainLong.getPattern(ipattern);
+            return { hash: this.hashFromString(pattern, 0), iunit };
+        }).sort((a, b) => a.hash - b.hash);
+        const n = entries.length;
+        const ientries = filterDataAllocLen(n * 2);
+        for ( let i = 0; i < n; i++ ) {
+            $filterData[ientries+i*2+0] = entries[i].hash;
+            $filterData[ientries+i*2+1] = entries[i].iunit;
+        }
+        return filterDataAlloc(
+            FilterPatternPlainLongSet.fid,
+            0,          // $matchedUnit
+            n,
+            ientries,
+            begs.size,
+            ...begs     // distinct token offsets
+        );
+    }
+
+    // FNV-1a
+    static hashFromString(s, beg) {
+        let hash = 0x811C9DC5 | 0;
+        for ( let i = beg, end = beg + 60; i < end; i++ ) {
+            hash = Math.imul(hash ^ s.charCodeAt(i), 0x01000193);
+        }
+        return hash;
+    }
+
+    static logData(idata, details) {
+        filterLogData($filterData[idata+1], details);
+    }
+
+    static dumpInfo(idata) {
+        return this.getCount(idata);
+    }
+}
+
+registerFilterClass(FilterPatternPlainLongSet);
 
 /******************************************************************************/
 /******************************************************************************/
@@ -4547,7 +4707,7 @@ const MESSAGE_BIT      = 0b0_1000_0000_0000;
 export class StaticNetFilteringEngine {
     constructor() {
         this.compilerVersion = '10';
-        this.selfieVersion = '10';
+        this.selfieVersion = '11';
         this.MAX_TOKEN_LENGTH = MAX_TOKEN_LENGTH;
         this.optimizeTaskId = undefined;
         // As long as CategoryCount is reasonably low, we will use an array to
@@ -5528,7 +5688,8 @@ export class StaticNetFilteringEngine {
             switch ( fc ) {
             case FilterBucket:
             case FilterCompositeAll:
-            case FilterDomainHitAny: {
+            case FilterDomainHitAny:
+            case FilterPatternPlainLongSet: {
                 fc.forEach(idata, i => {
                     dumpUnit(i, depth+1);
                 });
