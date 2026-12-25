@@ -120,6 +120,18 @@ const CHAR0_SLOT  = TRIE0_SLOT + 2;             //  66 / 264
 const CHAR1_SLOT  = TRIE0_SLOT + 3;             //  67 / 268
 const TRIE0_START = TRIE0_SLOT + 4 << 2;        //       272
 
+// Segment descriptor, i.e. third i32 of a cell:
+//   bits 0-4:  number of characters in segment
+//   bit  5:    boundary bit
+//   bits 6-31: offset of segment in character data section
+const SEGMENT_LEN_MAX = 0x1F;
+const BOUNDARY_BIT = 0x20;
+const CHAR_OFFSET_SHIFT = 6;
+
+// Most bytes needed in trie data section when adding a hostname: one cell when
+// splitting an existing cell, plus the cells for up to 255 characters.
+const TRIE_GROW_MAX = (1 + Math.ceil(255 / SEGMENT_LEN_MAX)) * 12;
+
 const roundToPageSize = v => (v + PAGE_SIZE-1) & ~(PAGE_SIZE-1);
 const getChecksumAsync = async buf32 => {
     const hashbuf = await self.crypto.subtle.digest('SHA-1', buf32);
@@ -196,13 +208,13 @@ export class HNTrieContainer {
             // find first segment with a first-character match
             for (;;) {
                 v = buf32[icell+2];
-                i0 = char0 + (v >>> 8);
+                i0 = char0 + (v >>> CHAR_OFFSET_SHIFT);
                 if ( buf8[i0] === c ) { break; }
                 icell = buf32[icell+0];
                 if ( icell === 0 ) { return -1; }
             }
             // all characters in segment must match
-            n = v & 0x7F;
+            n = v & SEGMENT_LEN_MAX;
             if ( n > 1 ) {
                 n -= 1;
                 if ( n > ineedle ) { return -1; }
@@ -215,7 +227,7 @@ export class HNTrieContainer {
                 } while ( i0 < i1 );
             }
             // boundary at end of segment?
-            if ( (v & 0x80) !== 0 ) {
+            if ( (v & BOUNDARY_BIT) !== 0 ) {
                 if ( ineedle === 0 || buf8[ineedle-1] === 0x2E /* '.' */ ) {
                     return ineedle;
                 }
@@ -309,15 +321,15 @@ export class HNTrieContainer {
                         this.forks.push(idown, this.charPtr);
                     }
                     const v = this.container.buf32[this.icell+2];
-                    let i0 = this.container.buf32[CHAR0_SLOT] + (v >>> 8);
-                    const i1 = i0 + (v & 0x7F);
+                    let i0 = this.container.buf32[CHAR0_SLOT] + (v >>> CHAR_OFFSET_SHIFT);
+                    const i1 = i0 + (v & SEGMENT_LEN_MAX);
                     while ( i0 < i1 ) {
                         this.charPtr -= 1;
                         this.charBuf[this.charPtr] = this.container.buf[i0];
                         i0 += 1;
                     }
                     this.icell = this.container.buf32[this.icell+1];
-                    if ( (v & 0x80) !== 0 ) {
+                    if ( (v & BOUNDARY_BIT) !== 0 ) {
                         return this.toHostname();
                     }
                 }
@@ -349,10 +361,10 @@ export class HNTrieContainer {
         if ( lhnchar === 0 ) { return 0; }
         // grow buffer if needed
         if (
-            (this.buf32[CHAR0_SLOT] - this.buf32[TRIE1_SLOT]) < 24 ||
+            (this.buf32[CHAR0_SLOT] - this.buf32[TRIE1_SLOT]) < TRIE_GROW_MAX ||
             (this.buf.length - this.buf32[CHAR1_SLOT]) < 256
         ) {
-            this.#growBuf(24, 256);
+            this.#growBuf(TRIE_GROW_MAX, 256);
         }
         let icell = this.buf32[iroot+0];
         // special case: first node in trie
@@ -366,7 +378,7 @@ export class HNTrieContainer {
         // find a matching cell: move down
         for (;;) {
             const v = this.buf32[icell+2];
-            let isegchar0 = char0 + (v >>> 8);
+            let isegchar0 = char0 + (v >>> CHAR_OFFSET_SHIFT);
             // if first character is no match, move to next descendant
             if ( this.buf[isegchar0] !== this.buf[lhnchar-1] ) {
                 inext = this.buf32[icell+0];
@@ -381,7 +393,7 @@ export class HNTrieContainer {
             isegchar = 1;
             lhnchar -= 1;
             // find 1st mismatch in rest of segment
-            lsegchar = v & 0x7F;
+            lsegchar = v & SEGMENT_LEN_MAX;
             if ( lsegchar !== 1 ) {
                 for (;;) {
                     if ( isegchar === lsegchar ) { break; }
@@ -391,7 +403,7 @@ export class HNTrieContainer {
                     lhnchar -= 1;
                 }
             }
-            boundaryBit = v & 0x80;
+            boundaryBit = v & BOUNDARY_BIT;
             // all segment characters matched
             if ( isegchar === lsegchar ) {
                 // needle remainder: no
@@ -399,7 +411,7 @@ export class HNTrieContainer {
                     // boundary: yes, already present
                     if ( boundaryBit !== 0 ) { return 0; }
                     // boundary: no, mark as boundary
-                    this.buf32[icell+2] = v | 0x80;
+                    this.buf32[icell+2] = v | BOUNDARY_BIT;
                 }
                 // needle remainder: yes
                 else {
@@ -421,11 +433,11 @@ export class HNTrieContainer {
             else {
                 // split current cell
                 isegchar0 -= char0;
-                this.buf32[icell+2] = isegchar0 << 8 | isegchar;
+                this.buf32[icell+2] = isegchar0 << CHAR_OFFSET_SHIFT | isegchar;
                 inext = this.#addCell(
                     0,
                     this.buf32[icell+1],
-                    isegchar0 + isegchar << 8 | boundaryBit | lsegchar - isegchar
+                    isegchar0 + isegchar << CHAR_OFFSET_SHIFT | boundaryBit | lsegchar - isegchar
                 );
                 this.buf32[icell+1] = inext;
                 // needle remainder: yes, need new cell for remaining characters
@@ -434,7 +446,7 @@ export class HNTrieContainer {
                 }
                 // needle remainder: no, need boundary cell
                 else {
-                    this.buf32[icell+2] |= 0x80;
+                    this.buf32[icell+2] |= BOUNDARY_BIT;
                 }
             }
             return 1;
@@ -568,16 +580,16 @@ export class HNTrieContainer {
     #addLeafCell(lsegchar) {
         const r = this.buf32[TRIE1_SLOT] >>> 2;
         let i = r;
-        while ( lsegchar > 127 ) {
+        while ( lsegchar > SEGMENT_LEN_MAX ) {
             this.buf32[i+0] = 0;
             this.buf32[i+1] = i + 3;
-            this.buf32[i+2] = this.#addSegment(lsegchar, lsegchar - 127);
-            lsegchar -= 127;
+            this.buf32[i+2] = this.#addSegment(lsegchar, lsegchar - SEGMENT_LEN_MAX);
+            lsegchar -= SEGMENT_LEN_MAX;
             i += 3;
         }
         this.buf32[i+0] = 0;
         this.buf32[i+1] = 0;
-        this.buf32[i+2] = this.#addSegment(lsegchar, 0) | 0x80;
+        this.buf32[i+2] = this.#addSegment(lsegchar, 0) | BOUNDARY_BIT;
         this.buf32[TRIE1_SLOT] = i + 3 << 2;
         return r;
     }
@@ -591,19 +603,21 @@ export class HNTrieContainer {
             this.buf[char1++] = this.buf[--i];
         } while ( i !== lsegend );
         this.buf32[CHAR1_SLOT] = char1;
-        return isegchar << 8 | lsegchar - lsegend;
+        return isegchar << CHAR_OFFSET_SHIFT | lsegchar - lsegend;
     }
 
     #growBuf(trieGrow, charGrow) {
-        const char0 = Math.max(
-            roundToPageSize(this.buf32[TRIE1_SLOT] + trieGrow),
-            this.buf32[CHAR0_SLOT]
-        );
-        const char1 = char0 + this.buf32[CHAR1_SLOT] - this.buf32[CHAR0_SLOT];
-        const bufLen = Math.max(
-            roundToPageSize(char1 + charGrow),
-            this.buf.length
-        );
+        // Grow in proportion to current size, to avoid quadratic behavior
+        let char0 = this.buf32[CHAR0_SLOT];
+        const trie1 = this.buf32[TRIE1_SLOT] + trieGrow;
+        if ( trie1 > char0 ) {
+            char0 = roundToPageSize(trie1 + (trie1 >>> 3));
+        }
+        const charLen = this.buf32[CHAR1_SLOT] - this.buf32[CHAR0_SLOT] + charGrow;
+        let bufLen = this.buf.length;
+        if ( char0 + charLen > bufLen ) {
+            bufLen = roundToPageSize(char0 + charLen + (charLen >>> 3));
+        }
         this.#resizeBuf(bufLen, char0);
     }
 
