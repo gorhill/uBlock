@@ -1,3 +1,5 @@
+- [hntrie] Support more than 16 MB of character data in HNTrieContainer](https://github.com/gorhill/uBlock/commit/ea30712d41) by @rigaz29 <https://github.com/rigaz29>
+- [[biditrie] Do not store extra values in cells of BidiTrieContainer](https://github.com/gorhill/uBlock/commit/a191f33cfb) by @rigaz29 <https://github.com/rigaz29>
 - [[hntrie] Use larger page size](https://github.com/gorhill/uBlock/commit/09b8c55745)
 - [Fix regressions re. context management of top URLs](https://github.com/gorhill/uBlock/commit/c9321ebe59)
 - [[regression] Remove obsolete code path re. resolving tab URL](https://github.com/gorhill/uBlock/commit/943d75d8ad)
