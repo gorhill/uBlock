@@ -115,9 +115,8 @@ function onTabUpdated(tabId, changeInfo, tab) {
     tabData.discarded = tab.discarded;
     tabData.status = tab.status;
     tabData.title = tab.title;
-    const currentURL = tabData.frameDict.get(0)?.url;
-    if ( tab.url !== currentURL ) {
-        addFrame({ tabId: tab.id, frameId: 0, parentFrameId: -1, url: tab.url });
+    if ( changeInfo.url ) {
+        tabData.frameDict.get(0).url = tab.url;
     }
     if ( tab.active ) {
         activeTabId = tabId;
