@@ -103,7 +103,6 @@ import µb from './background.js';
     //   Do not bail out if the target URL has no hostname.
     function areDifferentURLs(a, b) {
         if ( b === '' ) { return true; }
-        if ( b.startsWith('about:') ) { return false; }
         let pos = a.indexOf('://');
         if ( pos === -1 ) { return false; }
         a = a.slice(pos);
