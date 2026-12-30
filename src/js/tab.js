@@ -518,7 +518,7 @@ frameManager.addListener((type, details) => {
     if ( pageStore === undefined ) {
         pageStore = PageStore.factory(tabId, details);
         this.pageStores.set(tabId, pageStore);
-        this.pageStoresToken = Date.now();
+        this.pageStoresToken += 1;
         return pageStore;
     }
 
@@ -540,7 +540,7 @@ frameManager.addListener((type, details) => {
     // be all reset.
     pageStore.reuse(context, details);
 
-    this.pageStoresToken = Date.now();
+    this.pageStoresToken += 1;
 
     return pageStore;
 };
@@ -551,7 +551,7 @@ frameManager.addListener((type, details) => {
     const pageStore = this.pageStores.get(tabId);
     if ( pageStore === undefined ) { return; }
     this.pageStores.delete(tabId);
-    this.pageStoresToken = Date.now();
+    this.pageStoresToken += 1;
 };
 
 /******************************************************************************/

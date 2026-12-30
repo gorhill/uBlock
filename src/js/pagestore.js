@@ -250,7 +250,8 @@ const PageStore = class {
 
     init(tabId, details) {
         const topURL = frameManager.getTopURL(tabId);
-        const topHostname = hostnameFromURI(topURL);
+        const normalURL = frameManager.normalizeURL(topURL, tabId);
+        const topHostname = hostnameFromURI(normalURL);
         this.tabId = tabId;
 
         // If we are navigating from-to same site, remember whether large
@@ -266,7 +267,7 @@ const PageStore = class {
 
         this.tabHostname = topHostname;
         this.rawURL = topURL;
-        this.normalURL = frameManager.normalizeURL(topURL, tabId);
+        this.normalURL = normalURL;
         this.hostnameDetailsMap.reset();
         this.contentToken = 0;
         this.logData = undefined;
@@ -293,7 +294,8 @@ const PageStore = class {
 
         // If the hostname changes, we can't merely just update the context.
         const topURL = frameManager.getTopURL(this.tabId);
-        const topHostname = hostnameFromURI(topURL);
+        const normalURL = frameManager.normalizeURL(topURL, this.tabId);
+        const topHostname = hostnameFromURI(normalURL);
         if ( topHostname !== this.tabHostname ) {
             context = '';
         }
@@ -308,7 +310,7 @@ const PageStore = class {
             // As part of https://github.com/chrisaljoudi/uBlock/issues/405
             // URL changed, force a re-evaluation of filtering switch
             this.rawURL = topURL;
-            this.normalURL = frameManager.normalizeURL(topURL);
+            this.normalURL = normalURL;
             this.titleFromDetails(details);
             return this;
         }
