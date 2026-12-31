@@ -26,6 +26,12 @@ import * as frameManager from './vapi-contexts.js';
 
 /******************************************************************************/
 
+for ( const area of [ 'local', 'sync', 'managed' ] ) {
+    chrome.storage[area]?.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' });
+}
+
+/******************************************************************************/
+
 const extToTypeMap = new Map([
     ['eot','font'],['otf','font'],['ttf','font'],['woff','font'],
         ['woff2','font'],
