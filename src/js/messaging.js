@@ -675,10 +675,12 @@ async function onMessage(request, sender) {
         return retrieveContentScriptParameters(sender, request);
 
     case 'cosmeticFiltersInjected':
+        request.hostname = hostnameFromURI(sender.origin ?? sender.url);
         cosmeticFilteringEngine.addToSelectorCache(request);
         break;
 
     case 'disableGenericCosmeticFilteringSurveyor':
+        request.hostname = hostnameFromURI(sender.origin ?? sender.url);
         cosmeticFilteringEngine.disableSurveyor(request);
         break;
 
