@@ -1,5 +1,7 @@
+- [[security] Use sender's origin when updating selector cache](https://github.com/gorhill/uBlock/commit/47c74fe5e5) by @dumbmoron <https://github.com/dumbmoron>
+- [[security] Set access level of extension storage areas](https://github.com/gorhill/uBlock/commit/835a4614e6) by @dumbmoron <https://github.com/dumbmoron>
 - [Do not apply path-based scriptlet filters when the path is unknown](https://github.com/gorhill/uBlock/commit/439b87246e) by @rigaz29 <https://github.com/rigaz29>
-- [[regression] Fix matching requests with non-HTTP initiator to their webpages](https://github.com/gorhill/uBlock/commit/06bbae1839)
+- [[regression] Fix matching tabless requests to known webpages](https://github.com/gorhill/uBlock/commit/06bbae1839)
 - [[snfe] Clear working buffers on memory snapshots](https://github.com/gorhill/uBlock/commit/a9b214b304)
 - [Do not treat popups as legit when the clicked link is an `about:` URL](https://github.com/gorhill/uBlock/commit/f123c705ad) by @rigaz29 <https://github.com/rigaz29>
 - [[firefox] Allow `replace=` to work on script resources regardless of disposition](https://github.com/gorhill/uBlock/commit/3b31b12260)
