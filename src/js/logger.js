@@ -44,7 +44,7 @@ const janitorTimer = vAPI.defer.create(( ) => {
 });
 
 const boxEntry = details => {
-    details.tstamp = Date.now() / 1000 | 0;
+    details.tstamp = Math.floor(Date.now() / 1000);
     return JSON.stringify(details);
 };
 
