@@ -46,7 +46,9 @@ scriptletGlobals.origins = (( ) => {
     if ( docloc.ancestorOrigins?.length ) {
         const topOrigin = docloc.ancestorOrigins[docloc.ancestorOrigins.length-1];
         if ( topOrigin !== 'null' ) {
-            origins.push({ origin: topOrigin });
+            let path;
+            try { path = self.top.location.pathname; } catch { }
+            origins.push({ origin: topOrigin, path });
         } else if ( scriptletGlobals.topOrigin ) {
             origins.push({ origin: scriptletGlobals.topOrigin });
         }
