@@ -751,16 +751,13 @@ vAPI.DOMFilterer = class {
             if ( netSelectorCacheCount > netSelectorCacheCountMax ) { continue; }
             const value = target.getAttribute(prop);
             if ( value ) {
-                selectors.push(`${tag}[${prop}="${CSS.escape(value)}"]`);
+                selectors.push({ tag, prop, value });
                 netSelectorCacheCount += 1;
             }
         }
 
         if ( selectors.length === 0 ) { return; }
-        messaging.send('contentscript', {
-            what: 'cosmeticFiltersInjected',
-            type: 'net',
-            hostname: window.location.hostname,
+        messaging.send('contentscript', { what: 'elementsToCollapse',
             selectors,
         });
     };

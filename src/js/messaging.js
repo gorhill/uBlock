@@ -674,10 +674,17 @@ async function onMessage(request, sender) {
     case 'retrieveContentScriptParameters':
         return retrieveContentScriptParameters(sender, request);
 
-    case 'cosmeticFiltersInjected':
-        request.hostname = hostnameFromURI(sender.origin ?? sender.url);
+    case 'elementsToCollapse': {
+        const context = sender.origin ?? sender.url;
+        if ( isNetworkURI(context) === false ) { break; }
+        request.hostname = hostnameFromURI(context);
+        request.selectors = request.selectors.map(a =>
+            `${a.tag}[${a.prop}="${CSS.escape(a.value)}"]`
+        );
+        request.type = 'net',
         cosmeticFilteringEngine.addToSelectorCache(request);
         break;
+    }
 
     case 'disableGenericCosmeticFilteringSurveyor':
         request.hostname = hostnameFromURI(sender.origin ?? sender.url);
