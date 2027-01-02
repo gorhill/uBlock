@@ -31,6 +31,12 @@
     only once airgap has decided to prompt, and nothing is expected back from
     it - so a stub that renders nothing is a banner that never appears.
 
+    What the page does ask of the banner is answered: its transcend API is
+    stood in for, so a page's transcend.ready(cb) runs and the promises from
+    airgap's showConsentManager(), doNotSell() and the rest settle, where
+    airgap's placeholder would only queue them. Everything that would show
+    something resolves and shows nothing, and every getter answers empty.
+
     The refusal is recorded through airgap's own API rather than faked:
     getConsent() gives the tenant's purpose names, whatever they are called,
     and every one is set to false through setConsent(). Their setConsent
@@ -38,7 +44,8 @@
     the default, so the page's own load event is waited for and handed in -
     their path for a decision nobody clicked. Where the page has already
     loaded by the time this runs, the refusal is written to their tcm cookie
-    instead, which is read on the next page. The console line says which way
+    instead, encoded as the tenant's waf option asks, which is read on the
+    next page. The console line says which way
     it went: setConsent, load or cookie.
 
     Built from src/transcend/ in https://github.com/ryanbr/consent-rr, which
@@ -124,12 +131,16 @@ function consentRRWhenPresent(w, probes, run) {
 function consentRRTranscend() {
     const w = self;
     const doc = w.document;
-    const VERSION = '1.5.4';
+    const VERSION = '1.5.7';
     const NAME = 'transcend-reject';
     const BASE_COOKIE = 'tcm';
-    const existing = w.airgap;
-    if ( existing !== null && typeof existing === 'object' ) {
-        if ( existing.consentRR !== undefined ) { return; }
+    let earlier;
+    try {
+        const existing = w.airgap;
+        if ( existing !== null && typeof existing === 'object' ) {
+            earlier = existing.consentRR;
+        }
+    } catch(ex) {
     }
     let SERVED_AS_FILE = false;
     try {
@@ -194,8 +205,15 @@ function consentRRTranscend() {
             ? BASE_COOKIE + '-' + partition
             : BASE_COOKIE;
     };
-    const writeCookie = value => {
+    const wafEncode = raw => {
+        const waf = option('waf');
+        if ( waf === 'esc' ) { return encodeURIComponent(raw); }
+        if ( waf === 'b64' ) { return btoa(unescape(encodeURIComponent(raw))); }
+        return raw;
+    };
+    const writeCookie = raw => {
         const COOKIE = cookieName();
+        const value = wafEncode(raw);
         if ( cookieDomain === undefined ) {
             try {
                 cookieDomain = findCookieDomain();
@@ -219,6 +237,9 @@ function consentRRTranscend() {
         return false;
     };
     let spoke = false;
+    const marker = earlier !== null && typeof earlier === 'object'
+        ? earlier
+        : { mode: 'reject', version: VERSION, banner: 'off' };
     const storageRecord = value => {
         const partition = String(option('partition') || '');
         const key = 'tcm' + (partition !== '' ? 'MP' : '') + 'Consent';
@@ -263,6 +284,7 @@ function consentRRTranscend() {
     };
     const announce = (names, how) => {
         spoke = true;
+        marker.via = how;
         if ( typeof console !== 'object' ) { return; }
         if ( typeof console.info !== 'function' ) { return; }
         console.info(
@@ -274,6 +296,10 @@ function consentRRTranscend() {
     let readied = false;
     const refuse = airgap => {
         readied = true;
+        try {
+            if ( airgap.consentRR === undefined ) { airgap.consentRR = marker; }
+        } catch(ex) {
+        }
         let purposes = {};
         try {
             const consent = airgap.getConsent();
@@ -324,9 +350,79 @@ function consentRRTranscend() {
         }
         announce(names, store(refused, SERVED_AS_FILE) || 'no store');
     };
+    const installBanner = ( ) => {
+        if ( SERVED_AS_FILE === false ) { return; }
+        let previous;
+        try {
+            previous = w.transcend;
+        } catch(ex) {
+        }
+        const plain = previous !== null && typeof previous === 'object';
+        if ( plain && previous.consentRR !== undefined ) { return; }
+        let queued = [];
+        try {
+            if ( plain && Array.isArray(previous.readyQueue) ) {
+                queued = previous.readyQueue.slice();
+            }
+        } catch(ex) {
+        }
+        const resolved = ( ) => Promise.resolve();
+        const nothing = ( ) => undefined;
+        const api = {
+            consentRR: marker,
+            readyQueue: [],
+            getActiveLocale: ( ) => 'en',
+            getPolicies: ( ) => Promise.resolve([]),
+            getUiVariables: ( ) => ({}),
+            getViewState: ( ) => 'Hidden',
+            viewStates: new Set([ 'Hidden' ]),
+            dispatchEvent: ( ) => true,
+        };
+        for ( const name of [
+            'showConsentManager', 'hideConsentManager', 'toggleConsentManager',
+            'autoShowConsentManager', 'doNotSell', 'optOutNotice',
+            'setActiveLocale', 'setPrivacyPolicy', 'setSecondaryPolicy',
+            'setUiVariables',
+        ] ) {
+            api[name] = resolved;
+        }
+        for ( const name of [
+            'setAuth', 'setConfig', 'getVariant',
+            'addEventListener', 'removeEventListener',
+        ] ) {
+            api[name] = nothing;
+        }
+        const out = plain ? Object.assign({}, previous, api) : api;
+        out.ready = callback => {
+            if ( typeof callback !== 'function' ) { return; }
+            try {
+                callback(out);
+            } catch(ex) {
+            }
+        };
+        try {
+            w.transcend = out;
+        } catch(ex) {
+            return;
+        }
+        marker.banner = 'ready+' + queued.length;
+        (async ( ) => {
+            for ( const callback of queued ) {
+                if ( typeof callback !== 'function' ) { continue; }
+                try {
+                    await callback(out);
+                } catch(ex) {
+                }
+            }
+        })();
+    };
     const start = ( ) => {
         try {
-            w.airgap.consentRR = { mode: 'reject', version: VERSION };
+            installBanner();
+        } catch(ex) {
+        }
+        try {
+            w.airgap.consentRR = marker;
         } catch(ex) {
         }
         try {
@@ -417,6 +513,13 @@ function consentRRTranscend() {
         } catch(ex) {
         }
     };
+    if ( earlier !== undefined ) {
+        try {
+            installBanner();
+        } catch(ex) {
+        }
+        return;
+    }
     consentRRWhenPresent(w, { globals: [ 'airgap' ] }, start);
 }
     consentRRTranscend();
