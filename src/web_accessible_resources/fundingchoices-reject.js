@@ -30,8 +30,9 @@
       __tcfapi v2        ping, getTCData, addEventListener and
                          removeEventListener, the __tcfapiLocator frame and
                          the postMessage bridge. The TC string is a real v2
-                         string with every purpose, special feature, vendor
-                         and publisher bit at zero: cmpId 300, GVL 179,
+                         string, with the disclosed-vendors segment TCF 2.3
+                         requires, and every purpose, special feature, vendor
+                         and publisher bit at zero: cmpId 300, GVL 191,
                          policy 5, publisher country AA, and timestamps
                          pinned to midnight UTC so a reload does not mint a
                          new one. gdprApplies stays true, because answering
@@ -61,10 +62,46 @@
 
 (function() {
     'use strict';
+function consentRRRelayWatch(w) {
+    'use strict';
+    let current = null;
+    let calls = [];
+    try {
+        w.addEventListener('message', ev => {
+            current = ev;
+            calls = [];
+        }, true);
+    } catch ( ex ) {
+    }
+    return {
+        seen: (command, version) => {
+            if ( current === null || w.event !== current ) { return; }
+            calls.push([ command, version ]);
+        },
+        answered: (command, version) => {
+            for ( const call of calls ) {
+                if ( call[0] === command && call[1] === version ) { return true; }
+            }
+            return false;
+        },
+    };
+}
+function consentRRCookiePaths(pathname) {
+    const here = String(pathname || '/');
+    const out = [ '/' ];
+    let at = here.indexOf('/', 1);
+    while ( at !== -1 ) {
+        out.push(here.slice(0, at));
+        out.push(here.slice(0, at + 1));
+        at = here.indexOf('/', at + 1);
+    }
+    if ( out.includes(here) === false ) { out.push(here); }
+    return out;
+}
 function consentRRFundingChoices(installTcf, installUsp, installPage) {
     const w = window;
     const doc = w.document;
-    const VERSION = '1.1.8';
+    const VERSION = '1.1.23';
     const NAME = 'fundingchoices-reject';
     const COOKIE = 'FCCDCF';
     const COMMANDS = [ 'loaded', 'prov' ];
@@ -73,7 +110,9 @@ function consentRRFundingChoices(installTcf, installUsp, installPage) {
     const UNKNOWN = '[null,[2]]';
     const noopfn = function() {
     }.bind();
-    const googlefc = typeof w.googlefc === 'object' && w.googlefc !== null
+    const collection = v => v instanceof w.HTMLCollection;
+    const googlefc = typeof w.googlefc === 'object' && w.googlefc !== null &&
+        collection(w.googlefc) === false
         ? w.googlefc
         : {};
     w.googlefc = googlefc;
@@ -89,13 +128,15 @@ function consentRRFundingChoices(installTcf, installUsp, installPage) {
         return out;
     };
     let cleared = 0;
+    let stuck = 0;
     const clearCookie = name => {
-        const had = String(doc.cookie || '').split(';').some(
+        const present = ( ) => String(doc.cookie || '').split(';').some(
             part => part.trim().indexOf(name + '=') === 0
         );
+        const had = present();
         if ( had === false ) { return; }
         const gone = '=; expires=Thu, 01 Jan 1970 00:00:01 GMT';
-        for ( const path of [ '/', w.location.pathname ] ) {
+        for ( const path of consentRRCookiePaths(w.location.pathname) ) {
             try {
                 doc.cookie = name + gone + '; path=' + path;
             } catch ( ex ) {
@@ -110,7 +151,7 @@ function consentRRFundingChoices(installTcf, installUsp, installPage) {
                 }
             }
         }
-        cleared += 1;
+        if ( present() ) { stuck += 1; } else { cleared += 1; }
     };
     const manager = {
         error: true,
@@ -191,7 +232,9 @@ function consentRRFundingChoices(installTcf, installUsp, installPage) {
         const pending = [];
         const again = ( ) => {
             if ( which.body === null ) {
-                w.setTimeout(again, 5);
+                if ( which.readyState === 'loading' ) {
+                    w.setTimeout(again, 5);
+                }
                 return;
             }
             for ( const fn of pending.splice(0) ) {
@@ -271,7 +314,7 @@ function consentRRFundingChoices(installTcf, installUsp, installPage) {
             ' frames=' + framed +
             ' answered=' + answered +
             ' replied=' + replied +
-            ' cleared=' + cleared +
+            ' cleared=' + (stuck !== 0 ? 'failed' : cleared) +
             ' tcf=' + tcf +
             ' usp=' + usp +
             ' queued=' + queued
@@ -283,7 +326,7 @@ function consentRRFundingChoicesTcf(whenBody) {
     const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
     const CMP_ID = 300;
     const CMP_VERSION = 1;
-    const VENDOR_LIST_VERSION = 179;
+    const VENDOR_LIST_VERSION = 191;
     const POLICY_VERSION = 5;
     const PUBLISHER_CC = 'AA';
     const language = ( ) => {
@@ -359,6 +402,13 @@ function consentRRFundingChoicesTcf(whenBody) {
         push(0, 12);                    // publisher restrictions: none
         return toString();
     };
+    const encodeDisclosedSegment = ( ) => {
+        const { push, toString } = bitWriter();
+        push(1, 3);                     // segment type
+        push(0, 16);                    // max vendor id: none disclosed
+        push(0, 1);                     // bit field, of width zero
+        return toString();
+    };
     const encodePublisherSegment = ( ) => {
         const { push, pushFlags, toString } = bitWriter();
         push(3, 3);                     // segment type
@@ -367,7 +417,7 @@ function consentRRFundingChoicesTcf(whenBody) {
         push(0, 6);                     // no custom purposes
         return toString();
     };
-    const tcString = encodeCoreString() + '.' + encodePublisherSegment();
+    const tcString = encodeCoreString() + '.' + encodeDisclosedSegment() + '.' + encodePublisherSegment();
     const flags = count => {
         const out = {};
         for ( let id = 1; id <= count; id++ ) { out[id] = false; }
@@ -387,7 +437,7 @@ function consentRRFundingChoicesTcf(whenBody) {
         purposeOneTreatment: false,
         outOfBand: { allowedVendors: {}, disclosedVendors: {} },
         purpose: { consents: flags(11), legitimateInterests: flags(11) },
-        vendor: { consents: {}, legitimateInterests: {} },
+        vendor: { consents: {}, legitimateInterests: {}, disclosedVendors: {} },
         specialFeatureOptins: flags(12),
         publisher: {
             consents: flags(24),
@@ -398,9 +448,11 @@ function consentRRFundingChoicesTcf(whenBody) {
     });
     const install = ( ) => {
         const doc = w.document;
-        const listeners = new Map();
+        const listeners = new Set();
         let nextId = 0;
+        const relay = consentRRRelayWatch(w);
         const api = (command, version, callback, parameter) => {
+            relay.seen(command, version);
             if ( typeof callback !== 'function' ) { return; }
             if ( command === 'ping' ) {
                 callback({
@@ -422,7 +474,7 @@ function consentRRFundingChoicesTcf(whenBody) {
             }
             if ( command === 'addEventListener' ) {
                 nextId += 1;
-                listeners.set(nextId, callback);
+                listeners.add(nextId);
                 const data = tcData();
                 data.listenerId = nextId;
                 callback(data, true);
@@ -439,10 +491,24 @@ function consentRRFundingChoicesTcf(whenBody) {
         try {
             const stub = w.__tcfapi;
             if ( typeof stub === 'function' ) {
+                let loaded = false;
+                const probe = data => {
+                    if ( data && data.cmpLoaded === true ) { loaded = true; }
+                };
+                stub('ping', 2, probe);
+                if ( loaded ) { return false; }
                 const parked = stub();
-                if ( Array.isArray(parked) ) { queued = parked.slice(); }
+                if ( Array.isArray(parked) === false ) { return false; }
+                for ( let i = parked.length - 1; i >= 0; i -= 1 ) {
+                    if ( parked[i] && parked[i][2] === probe ) { parked.splice(i, 1); }
+                }
+                if ( parked.some(call => Array.isArray(call) && call[0] === 'init') ) {
+                    return false;
+                }
+                queued = parked.slice();
             }
         } catch ( ex ) {
+            return false;
         }
         try {
             w.__tcfapi = api;
@@ -493,6 +559,7 @@ function consentRRFundingChoicesTcf(whenBody) {
             if ( typeof call !== 'object' || call === null ) { return; }
             if ( call.callId === undefined ) { return; }
             if ( ev.source === null || ev.source === undefined ) { return; }
+            if ( relay.answered(call.command, call.version) ) { return; }
             api(call.command, call.version, (returnValue, success) => {
                 let response = {
                     __tcfapiReturn: {
@@ -533,7 +600,9 @@ function consentRRFundingChoicesUsp(whenBody) {
             if ( standing && w.__uspapiManager !== 'fc' ) { return false; }
         } catch ( ex ) {
         }
+        const relay = consentRRRelayWatch(w);
         const api = (command, version, callback) => {
+            relay.seen(command, version);
             if ( typeof callback !== 'function' ) { return; }
             if ( version !== undefined && version !== null &&
                  Number(version) !== 1 ) {
@@ -585,6 +654,7 @@ function consentRRFundingChoicesUsp(whenBody) {
             if ( typeof call !== 'object' || call === null ) { return; }
             if ( call.callId === undefined ) { return; }
             if ( ev.source === null || ev.source === undefined ) { return; }
+            if ( relay.answered(call.command, call.version) ) { return; }
             api(call.command, call.version, (returnValue, success) => {
                 let response = {
                     __uspapiReturn: {
